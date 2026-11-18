@@ -106,6 +106,7 @@ final class NativeCaptureMetadataManager implements SensorEventListener {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) put(camera, "distortion", floats(c.get(CameraCharacteristics.LENS_DISTORTION)));
         put(camera, "poseRotationQuaternion", floats(c.get(CameraCharacteristics.LENS_POSE_ROTATION)));
         put(camera, "poseTranslationM", floats(c.get(CameraCharacteristics.LENS_POSE_TRANSLATION)));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) put(camera, "poseReference", c.get(CameraCharacteristics.LENS_POSE_REFERENCE));
         put(camera, "focusDistanceCalibration", c.get(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION));
         put(camera, "minimumFocusDistanceDiopters", c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE));
         put(camera, "hyperfocalDistanceDiopters", c.get(CameraCharacteristics.LENS_INFO_HYPERFOCAL_DISTANCE));
@@ -124,11 +125,24 @@ final class NativeCaptureMetadataManager implements SensorEventListener {
                 c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF)));
         put(camera, "flashAvailable", c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE));
         put(camera, "capabilities", ints(c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)));
+        put(camera, "manualSensor", contains(c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES), CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR));
         StreamConfigurationMap map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
         if (map != null) {
             put(camera, "videoSizes", sizes(map.getOutputSizes(MediaRecorder.class)));
+            put(camera, "videoOutputs", outputProfiles(map, map.getOutputSizes(MediaRecorder.class), true));
+            put(camera, "yuvOutputs", outputProfiles(map, map.getOutputSizes(android.graphics.ImageFormat.YUV_420_888), false));
             put(camera, "jpegSizes", sizes(map.getOutputSizes(android.graphics.ImageFormat.JPEG)));
-            try { put(camera, "highSpeedVideoSizes", sizes(map.getHighSpeedVideoSizes())); }
+            try {
+                Size[] highSpeedSizes = map.getHighSpeedVideoSizes();
+                put(camera, "highSpeedVideoSizes", sizes(highSpeedSizes));
+                JSONArray highSpeed = new JSONArray();
+                if (highSpeedSizes != null) for (Size value : highSpeedSizes) {
+                    JSONObject profile = size(value);
+                    put(profile, "fpsRanges", ranges(map.getHighSpeedVideoFpsRangesFor(value)));
+                    highSpeed.put(profile);
+                }
+                put(camera, "highSpeedVideoProfiles", highSpeed);
+            }
             catch (Exception error) { put(camera, "highSpeedVideoSizesError", error.getMessage()); }
         }
         JSONArray requestKeys = new JSONArray();
@@ -262,6 +276,25 @@ final class NativeCaptureMetadataManager implements SensorEventListener {
     private static JSONArray sizes(Size[] values) { JSONArray array = new JSONArray(); if (values != null) for (Size value : values) array.put(size(value)); return array; }
     private static JSONArray ranges(Range<Integer>[] values) { JSONArray array = new JSONArray(); if (values != null) for (Range<Integer> value : values) array.put(range(value)); return array; }
     private static JSONArray objectArray(Object... values) { JSONArray array = new JSONArray(); for (Object value : values) array.put(value == null ? JSONObject.NULL : value); return array; }
+    private static JSONArray outputProfiles(StreamConfigurationMap map, Size[] values, boolean recorder) {
+        JSONArray array = new JSONArray();
+        if (values == null) return array;
+        for (Size value : values) {
+            JSONObject profile = size(value);
+            try {
+                long duration = recorder
+                        ? map.getOutputMinFrameDuration(MediaRecorder.class, value)
+                        : map.getOutputMinFrameDuration(android.graphics.ImageFormat.YUV_420_888, value);
+                put(profile, "minimumFrameDurationNs", duration);
+                put(profile, "maximumFps", duration > 0 ? 1_000_000_000.0 / duration : null);
+            } catch (Exception error) {
+                put(profile, "durationError", error.getMessage());
+            }
+            array.put(profile);
+        }
+        return array;
+    }
+    private static boolean contains(int[] values, int expected) { if (values != null) for (int value : values) if (value == expected) return true; return false; }
     private static JSONObject size(Size value) { if (value == null) return null; JSONObject object = new JSONObject(); put(object, "width", value.getWidth()); put(object, "height", value.getHeight()); return object; }
     private static JSONObject sizeF(SizeF value) { if (value == null) return null; JSONObject object = new JSONObject(); put(object, "width", value.getWidth()); put(object, "height", value.getHeight()); return object; }
     private static JSONObject rect(Rect value) { if (value == null) return null; JSONObject object = new JSONObject(); put(object, "left", value.left); put(object, "top", value.top); put(object, "right", value.right); put(object, "bottom", value.bottom); put(object, "width", value.width()); put(object, "height", value.height()); return object; }

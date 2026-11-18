@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://table-tennis-robot-studio.local/schemas/frame-timing-v1.schema.json",
+  "title": "FrameTiming v1",
+  "type": "object",
+  "required": ["schema", "source", "stream", "frames", "summary"],
+  "properties": {
+    "schema": {"const": "table-tennis-robot-studio/frame-timing/v1"},
+    "source": {"type": "string"},
+    "stream": {
+      "type": "object",
+      "required": ["width", "height", "pixelRange", "rotationDeg", "displayWidth", "displayHeight", "timeBase"],
+      "properties": {
+        "width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1},
+        "pixelRange": {"enum": ["limited", "full", "unspecified"]},
+        "rotationDeg": {"enum": [0, 90, 180, 270]},
+        "displayWidth": {"type": "integer", "minimum": 1}, "displayHeight": {"type": "integer", "minimum": 1},
+        "timeBase": {"type": ["string", "null"]}, "orientationTransform": {"type": "string"}
+      }, "additionalProperties": true
+    },
+    "frames": {"type": "array", "items": {"type": "object", "required": ["encoded_index", "pts_ns", "timestamp_base", "matching_confidence", "interpolation"], "properties": {
+      "encoded_index": {"type": "integer", "minimum": 0}, "pts_ns": {"type": ["integer", "null"]},
+      "duration_ns": {"type": ["integer", "null"]}, "sensor_timestamp_ns": {"type": ["integer", "null"]},
+      "exposure_ns": {"type": ["integer", "null"]}, "rolling_skew_ns": {"type": ["integer", "null"]},
+      "timestamp_base": {"type": "string"}, "matching_confidence": {"type": "number", "minimum": 0, "maximum": 1},
+      "interpolation": {"type": "boolean"}, "timing_sigma_ns": {"type": ["integer", "null"]}
+    }, "additionalProperties": false}},
+    "summary": {"type": "object"}
+  }, "additionalProperties": false
+}

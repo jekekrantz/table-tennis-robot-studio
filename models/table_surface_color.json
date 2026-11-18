@@ -1,0 +1,16 @@
+{
+  "description": "Soft appearance prior for green/blue table surfaces; hand-set from product references, not learned or calibrated probabilities",
+  "hue_min": 70,
+  "hue_max": 280,
+  "hue_softness": 20,
+  "min_saturation": 0.15,
+  "saturation_softness": 0.06,
+  "max_value": 0.60,
+  "value_softness": 0.12,
+  "smooth_scale": 0.05,
+  "sources": [
+    "https://www.donic.com/en/DONIC-COMPACT-25/400212000",
+    "https://www.donic.com/en/DONIC-WALDNER-CLASSIC-25/400221040",
+    "https://butterflyonline.com/Templates/2024_Butterfly_Table_Tennis_Catalog.pdf"
+  ]
+}

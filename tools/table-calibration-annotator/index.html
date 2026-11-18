@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Table calibration ground truth</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="eyebrow">Camera calibration</span>
+      <h1>Ground-truth editor</h1>
+    </div>
+    <div class="frame-heading">
+      <button id="previous" class="icon-button" title="Previous image (Left arrow)" aria-label="Previous image">←</button>
+      <div>
+        <strong id="filename">Loading…</strong>
+        <span id="counter">— / —</span>
+      </div>
+      <button id="next" class="icon-button" title="Next image (Right arrow)" aria-label="Next image">→</button>
+    </div>
+    <div class="save-state" id="saveState" data-state="loading">
+      <span class="status-dot"></span>
+      <span>Loading dataset</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="viewport-panel" aria-label="Annotation canvas">
+      <div id="viewport" class="viewport">
+        <canvas id="canvas" tabindex="0" aria-label="Table calibration image annotation canvas"></canvas>
+        <div class="zoom-readout" id="zoomReadout">100%</div>
+        <div class="canvas-help">
+          Drag center dots to align · Ctrl-drag a dot or covariance ring to set 1σ noise · Drag background to pan
+        </div>
+      </div>
+    </section>
+
+    <aside class="sidebar">
+      <section class="panel controls-panel">
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">Overlay</span>
+            <h2>Calibration layers</h2>
+          </div>
+        </div>
+        <label class="toggle-row">
+          <input id="showProposed" type="checkbox" checked>
+          <span class="swatch proposed"></span>
+          <span>Proposed estimate</span>
+        </label>
+        <label class="toggle-row">
+          <input id="showAnnotation" type="checkbox" checked>
+          <span class="swatch annotation"></span>
+          <span>Ground-truth correction</span>
+        </label>
+        <label class="toggle-row">
+          <input id="showRefit" type="checkbox" checked>
+          <span class="swatch refit"></span>
+          <span>Per-image ground truth <kbd>G</kbd></span>
+        </label>
+        <label class="toggle-row">
+          <input id="showGlobalRefit" type="checkbox" checked>
+          <span class="swatch global-refit"></span>
+          <span>All-image SfM fit <kbd>Shift G</kbd></span>
+        </label>
+        <label class="toggle-row subdued">
+          <input id="showHandles" type="checkbox" checked>
+          <span>Show draggable handles</span>
+        </label>
+      </section>
+
+      <section class="panel legend-panel">
+        <span class="eyebrow">Ten independently controlled lines</span>
+        <h2>Twenty line controls</h2>
+        <div class="legend-grid">
+          <span class="handle-dot outer"></span><span>8 outside-edge controls</span>
+          <span class="handle-dot inner"></span><span>8 inside-edge controls</span>
+          <span class="handle-dot doubles"></span><span>2 doubles-line controls</span>
+          <span class="handle-dot seam"></span><span>2 table-seam controls</span>
+        </div>
+        <p class="hint">Drag control points, not corners. Every corner and middle-line endpoint is derived from line intersections.</p>
+      </section>
+
+      <section class="panel reliability-panel">
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">Fit evidence</span>
+            <h2>Evidence quality</h2>
+          </div>
+          <span id="reliabilitySummary" class="reliability-summary">0 / 20 active</span>
+        </div>
+        <p class="hint reliability-hint">Hold Ctrl and drag a covariance ring or its center to set isotropic 1σ noise. Normal ring clicks never change uncertainty. Larger circles receive less weight.</p>
+        <div id="reliabilityList" class="reliability-list"></div>
+        <button id="resetReliability" class="ghost-button reliability-reset">Mark all reliable</button>
+        <button id="resetNoise" class="ghost-button reliability-reset">Clear all covariance</button>
+      </section>
+
+      <section class="panel run-panel">
+        <span class="eyebrow">Annotation round</span>
+        <h2 id="runName">Current run</h2>
+        <p class="hint">Starting a new run archives this run as JSON before clearing the editor.</p>
+        <button id="newRun" class="ghost-button danger-button">Archive and start new run</button>
+      </section>
+
+      <section class="panel action-panel">
+        <div class="history-row">
+          <button id="undo" class="ghost-button" disabled>Undo <kbd>Ctrl Z</kbd></button>
+          <button id="redo" class="ghost-button" disabled>Redo <kbd>Ctrl Y</kbd></button>
+        </div>
+        <button id="refit" class="primary-button">Refit current image <kbd>R</kbd></button>
+        <button id="refitAll" class="secondary-button wide-action">Refit all annotated images <kbd>Shift R</kbd></button>
+        <div class="button-row">
+          <button id="review" class="secondary-button">Mark reviewed <kbd>M</kbd></button>
+          <button id="reset" class="ghost-button">Reset frame <kbd>Esc</kbd></button>
+        </div>
+        <div class="review-state" id="reviewState">Not reviewed</div>
+      </section>
+
+      <section class="panel metrics-panel">
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">Current frame</span>
+            <h2>Per-image ground-truth fit</h2>
+          </div>
+        </div>
+        <div id="frameMetrics" class="metrics empty">
+          Adjust the annotation, then request an extrinsic recalculation.
+        </div>
+      </section>
+
+      <section class="panel metrics-panel">
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">Shared SfM geometry</span>
+            <h2>All-image joint fit</h2>
+          </div>
+        </div>
+        <div id="globalMetrics" class="metrics empty">
+          Refit all annotated images to estimate one shared table-to-SfM transform.
+        </div>
+      </section>
+
+      <section class="panel metrics-panel">
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">Dataset</span>
+            <h2>Reviewed calibration</h2>
+          </div>
+        </div>
+        <div id="overallMetrics" class="metrics"></div>
+      </section>
+
+      <details class="panel shortcuts-panel">
+        <summary>Keyboard shortcuts</summary>
+        <dl>
+          <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous / next image</dd></div>
+          <div><dt><kbd>R</kbd> / <kbd>Enter</kbd></dt><dd>Refit extrinsic</dd></div>
+          <div><dt><kbd>Shift R</kbd></dt><dd>Jointly refit all annotated images</dd></div>
+          <div><dt><kbd>Ctrl Z</kbd></dt><dd>Undo annotation edit</dd></div>
+          <div><dt><kbd>Ctrl Y</kbd></dt><dd>Redo annotation edit</dd></div>
+          <div><dt><kbd>G</kbd></dt><dd>Toggle refitted overlay</dd></div>
+          <div><dt><kbd>Shift G</kbd></dt><dd>Toggle all-image overlay</dd></div>
+          <div><dt><kbd>M</kbd></dt><dd>Mark frame reviewed</dd></div>
+          <div><dt><kbd>Esc</kbd></dt><dd>Reset current correction</dd></div>
+          <div><dt><kbd>0</kbd></dt><dd>Fit image to viewport</dd></div>
+        </dl>
+      </details>
+    </aside>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="annotation-core.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

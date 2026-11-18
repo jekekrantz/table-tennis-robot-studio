@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.pm.ActivityInfo;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -15,13 +16,17 @@ final class NativeAppBridge {
     private final NativeCaptureMetadataManager captureMetadata;
     private final NativeCameraManager camera;
     private final NativeExportManager export;
+    private final NativeCalibrationLines calibrationLines;
+    private final NativeCalibrationFeatures calibrationFeatures;
 
-    NativeAppBridge(Activity activity, NativeBluetoothManager bluetooth, NativeCaptureMetadataManager captureMetadata, NativeCameraManager camera, NativeExportManager export) {
+    NativeAppBridge(Activity activity, NativeBluetoothManager bluetooth, NativeCaptureMetadataManager captureMetadata, NativeCameraManager camera, NativeExportManager export, WebView webView) {
         this.activity = activity;
         this.bluetooth = bluetooth;
         this.captureMetadata = captureMetadata;
         this.camera = camera;
         this.export = export;
+        this.calibrationLines = new NativeCalibrationLines(activity,webView,camera);
+        this.calibrationFeatures = new NativeCalibrationFeatures(activity,webView,camera);
     }
 
     @JavascriptInterface
@@ -37,6 +42,11 @@ final class NativeAppBridge {
     @JavascriptInterface
     public void bluetoothConnect() {
         bluetooth.connect();
+    }
+
+    @JavascriptInterface
+    public void bluetoothConnectSaved() {
+        bluetooth.connectSaved();
     }
 
     @JavascriptInterface
@@ -100,6 +110,41 @@ final class NativeAppBridge {
     }
 
     @JavascriptInterface
+    public void detectNativeCalibrationLines(String requestId,String sourceName,String modelJson) {
+        calibrationLines.detect(requestId,sourceName,modelJson);
+    }
+
+    @JavascriptInterface
+    public void prepareNativeCalibrationFeatures(String requestId,String sourceName,int width) {
+        calibrationFeatures.prepare(requestId,sourceName,width);
+    }
+
+    @JavascriptInterface
+    public void captureNativeCalibrationStill(String requestId, String captureId, String optionsJson) {
+        camera.captureCalibrationStill(requestId, captureId, optionsJson);
+    }
+
+    @JavascriptInterface
+    public void cancelNativeCalibrationStill(String requestId) {
+        camera.cancelCalibrationStill(requestId);
+    }
+
+    @JavascriptInterface
+    public void setNativeCalibrationProfile(String requestId, boolean enabled) {
+        camera.setCalibrationProfile(requestId, enabled);
+    }
+
+    @JavascriptInterface
+    public void setNativeTrackingProfile(String requestId, boolean enabled, long exposureTimeUs) {
+        camera.setTrackingProfile(requestId, enabled, Math.max(1L, exposureTimeUs) * 1_000L);
+    }
+
+    @JavascriptInterface
+    public String configureNativeCameraSweep(String configurationJson) {
+        return camera.configureSweep(configurationJson);
+    }
+
+    @JavascriptInterface
     public String drainNativeFrameMetadata() {
         return camera.drainFrameMetadata();
     }
@@ -137,6 +182,16 @@ final class NativeAppBridge {
     @JavascriptInterface
     public String getNativeCaptureStorage() {
         return camera.captureStorageJson();
+    }
+
+    @JavascriptInterface
+    public String getNativeAudioState() {
+        return camera.liveAudioStateJson();
+    }
+
+    @JavascriptInterface
+    public String storeDeveloperText(String filename, String content) {
+        return camera.storeDeveloperText(filename, content);
     }
 
     @JavascriptInterface
@@ -182,6 +237,10 @@ final class NativeAppBridge {
             info.put("nativeMotionSensors", true);
             info.put("nativeArtifactExport", true);
             info.put("nativeCaptureStorage", true);
+            info.put("directDeveloperArtifactStorage", true);
+            info.put("rawPcmAudioCapture", true);
+            info.put("yuvAnalysisDiagnostics", true);
+            info.put("manualTrackingExposure", true);
         } catch (JSONException ignored) {
             return "{\"platform\":\"android\"}";
         }

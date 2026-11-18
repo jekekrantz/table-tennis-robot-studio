@@ -3,9 +3,11 @@ package studio.tabletennis.robot;
 import android.Manifest;
 import android.app.Activity;
 import android.graphics.Bitmap;
+import android.graphics.ImageFormat;
 import android.graphics.Rect;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
+import android.hardware.camera2.CameraConstrainedHighSpeedCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
@@ -13,8 +15,11 @@ import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.CaptureResult;
 import android.hardware.camera2.TotalCaptureResult;
 import android.hardware.camera2.params.RggbChannelVector;
+import android.hardware.camera2.params.ColorSpaceTransform;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.MediaRecorder;
+import android.media.Image;
+import android.media.ImageReader;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -33,11 +38,14 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -61,11 +69,56 @@ final class NativeCameraManager {
     private File recordingFile;
     private Size previewSize;
     private Size recordingSize;
+    private Size highSpeedRecordingSize;
+    private Size stillSize;
+    private Size analysisSize;
+    private ImageReader stillReader;
+    private ImageReader analysisReader;
+    private final List<JSONArray> analysisFrameDiagnostics = new ArrayList<>();
+    private long droppedAnalysisFrames;
+    private NativePcmRecorder pcmRecorder;
+    private File pcmAudioFile;
+    private File pcmMetadataFile;
     private int recordingFrameRate = 30;
+    private int highSpeedFrameRate;
+    private Range<Integer> highSpeedFpsRange;
+    private boolean highSpeedRecordingActive;
+    private long highSpeedCaptureCallbackCount;
     private String activeCameraId = "";
     private String startRequestId = "";
     private String pendingPermissionRequestId = "";
     private String pendingPreviewRequestId = "";
+    private String pendingProfileRequestId = "";
+    private String pendingStillRequestId = "";
+    private String pendingStillCaptureId = "";
+    private JSONObject pendingStillOptions;
+    private boolean pendingStillStrict;
+    private boolean pendingStillWriting;
+    private boolean calibrationStillSessionActive;
+    private final StillCapturePairer<byte[], JSONObject> stillCapturePairer = new StillCapturePairer<>(2);
+    private final ExecutorService stillIoExecutor = Executors.newSingleThreadExecutor(r -> new Thread(r, "RobotStudioStillIO"));
+    private boolean calibrationProfileActive;
+    private boolean trackingProfileActive;
+    private long trackingExposureTimeNs = 1_000_000L;
+    // Developer-only settings used by tools/sweep_camera_settings.py. They are
+    // deliberately separate from the routine shot-analysis profile so a sweep
+    // cannot silently change normal capture behaviour.
+    private boolean sweepProfileActive;
+    private boolean sweepHighSpeed;
+    private boolean sweepManual;
+    private int sweepWidth = 3840;
+    private int sweepHeight = 2160;
+    private int sweepFrameRate = 30;
+    private Integer sweepAeCompensation;
+    private Long sweepExposureTimeNs;
+    private Integer sweepIso;
+    private String activeRecordingRequestTag="";
+    private int metadataSamplingStride=1;
+    private Float sweepFocusDistance;
+    private Float lastFocusDistance;
+    private Long lastExposureTimeNs;
+    private Integer lastIso;
+    private JSONObject lastAppliedSettings;
     private volatile boolean cameraRequested;
     private boolean captureAudioRequested;
     private volatile boolean captureAudio;
@@ -135,10 +188,58 @@ final class NativeCameraManager {
         CameraCharacteristics characteristics = cameraManager.getCameraCharacteristics(activeCameraId);
         StreamConfigurationMap map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
         if (map == null) throw new IllegalStateException("Camera stream configuration is unavailable.");
-        previewSize = chooseSize(map.getOutputSizes(SurfaceHolder.class), 1920, 1080);
-        recordingSize = chooseSize(map.getOutputSizes(MediaRecorder.class), 1920, 1080);
+        int preferredWidth = sweepProfileActive ? sweepWidth : 3840;
+        int preferredHeight = sweepProfileActive ? sweepHeight : 2160;
+        // Prefer the full 4K 16:9 stream for routine offline evaluation. A
+        // sweep may explicitly request another advertised recorder profile.
+        previewSize = chooseSize(map.getOutputSizes(SurfaceHolder.class), preferredWidth, preferredHeight);
+        recordingSize = chooseSize(map.getOutputSizes(MediaRecorder.class), preferredWidth, preferredHeight);
+        highSpeedRecordingSize = null;
+        highSpeedFrameRate = 0;
+        highSpeedFpsRange = null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                Size[] highSpeedSizes = map.getHighSpeedVideoSizes();
+                if (highSpeedSizes != null && highSpeedSizes.length > 0) {
+                    highSpeedRecordingSize = chooseSize(highSpeedSizes,
+                            sweepProfileActive && sweepHighSpeed ? sweepWidth : 1280,
+                            sweepProfileActive && sweepHighSpeed ? sweepHeight : 720);
+                    Range<Integer>[] highSpeedRanges = map.getHighSpeedVideoFpsRangesFor(highSpeedRecordingSize);
+                    if (highSpeedRanges != null) for (Range<Integer> range : highSpeedRanges) {
+                        boolean requested = sweepProfileActive && sweepHighSpeed && range.getUpper() == sweepFrameRate;
+                        boolean currentRequested = sweepProfileActive && sweepHighSpeed && highSpeedFrameRate == sweepFrameRate;
+                        if ((requested && !currentRequested)
+                                || (requested == currentRequested && (range.getUpper() > highSpeedFrameRate
+                                || (range.getUpper() == highSpeedFrameRate && highSpeedFpsRange != null && range.getLower() > highSpeedFpsRange.getLower())))) {
+                            highSpeedFrameRate = range.getUpper();
+                            highSpeedFpsRange = range;
+                        }
+                    }
+                    if (highSpeedFrameRate < 120) { highSpeedRecordingSize = null; highSpeedFrameRate = 0; highSpeedFpsRange = null; }
+                }
+            } catch (Exception ignored) { highSpeedRecordingSize = null; highSpeedFrameRate = 0; highSpeedFpsRange = null; }
+        }
+        if (sweepProfileActive && sweepHighSpeed) {
+            if (highSpeedRecordingSize == null) throw new IllegalStateException("Requested constrained high-speed mode is unavailable.");
+            recordingSize = highSpeedRecordingSize;
+            previewSize = highSpeedRecordingSize;
+        }
+        try {
+            analysisSize = chooseSize(map.getOutputSizes(ImageFormat.YUV_420_888), 1280, 720);
+            analysisReader = ImageReader.newInstance(analysisSize.getWidth(), analysisSize.getHeight(), ImageFormat.YUV_420_888, 3);
+            analysisReader.setOnImageAvailableListener(this::consumeAnalysisFrame, cameraHandler);
+        } catch (Exception ignored) { analysisSize = null; analysisReader = null; }
+        try {
+            stillSize = chooseLargestSafeJpegSize(map.getOutputSizes(ImageFormat.JPEG), captureDirectory.getUsableSpace(), Runtime.getRuntime().maxMemory());
+            stillReader = ImageReader.newInstance(stillSize.getWidth(), stillSize.getHeight(), ImageFormat.JPEG, 2);
+            stillReader.setOnImageAvailableListener(this::saveFullResolutionStill, cameraHandler);
+        } catch (Exception ignored) { stillSize = null; stillReader = null; }
         long minimumFrameDuration = map.getOutputMinFrameDuration(MediaRecorder.class, recordingSize);
-        recordingFrameRate = minimumFrameDuration > 0 && minimumFrameDuration <= 17_000_000L ? 60 : 30;
+        recordingFrameRate = sweepProfileActive ? Math.max(1, sweepFrameRate)
+                : minimumFrameDuration > 0 && minimumFrameDuration <= 17_000_000L ? 60 : 30;
+        if (minimumFrameDuration > 0 && minimumFrameDuration > 1_000_000_000L / Math.max(1, recordingFrameRate)) {
+            recordingFrameRate = Math.max(1, (int) Math.floor(1_000_000_000.0 / minimumFrameDuration));
+        }
         Range<Integer>[] fpsRanges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
         boolean supportsSelectedRate = false;
         if (fpsRanges != null) for (Range<Integer> range : fpsRanges) if (range.contains(recordingFrameRate)) supportsSelectedRate = true;
@@ -181,23 +282,33 @@ final class NativeCameraManager {
 
     private void createPreviewSession(String requestId) {
         if (camera == null || !surfaceReady()) return;
+        calibrationStillSessionActive = false;
         closeSession();
         previewSurface = previewView.getHolder().getSurface();
         try {
-            camera.createCaptureSession(Arrays.asList(previewSurface), new CameraCaptureSession.StateCallback() {
+            List<Surface> outputs = new ArrayList<>();
+            outputs.add(previewSurface);
+            if (stillReader != null) outputs.add(stillReader.getSurface());
+            camera.createCaptureSession(outputs, new CameraCaptureSession.StateCallback() {
                 @Override public void onConfigured(CameraCaptureSession configured) {
                     session = configured;
                     try {
                         CaptureRequest.Builder builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
                         builder.addTarget(previewSurface);
-                        configureAuto(builder);
+                        configureShotAnalysis(builder, calibrationProfileActive);
                         pendingPreviewRequestId = requestId == null ? "" : requestId;
                         session.setRepeatingRequest(builder.build(), captureCallback, cameraHandler);
                     } catch (Exception error) { failCameraStart(requestId, error.getMessage()); }
                 }
-                @Override public void onConfigureFailed(CameraCaptureSession failed) { failCameraStart(requestId, "Could not configure native camera preview."); }
+                @Override public void onConfigureFailed(CameraCaptureSession failed) {
+                    if (disableFullResolutionStill()) createPreviewSession(requestId);
+                    else failCameraStart(requestId, "Could not configure native camera preview.");
+                }
             }, cameraHandler);
-        } catch (Exception error) { failCameraStart(requestId, error.getMessage()); }
+        } catch (Exception error) {
+            if (disableFullResolutionStill()) createPreviewSession(requestId);
+            else failCameraStart(requestId, error.getMessage());
+        }
     }
 
     void startRecording(String requestId, String captureId) {
@@ -207,21 +318,24 @@ final class NativeCameraManager {
     private void startRecordingNow(String requestId, String captureId) {
         if (camera == null || recording) { emit(error(requestId, recording ? "Recording is already active." : "Native camera is not ready.")); return; }
         try {
+            // Routine experiments stay on the ordinary recorder. Constrained
+            // high-speed capture is enabled only by the explicit developer sweep.
+            highSpeedRecordingActive = sweepProfileActive && sweepHighSpeed && highSpeedRecordingSize != null;
+            Size activeRecordingSize = highSpeedRecordingActive ? highSpeedRecordingSize : recordingSize;
+            int activeFrameRate = highSpeedRecordingActive ? highSpeedFrameRate : recordingFrameRate;
+            if (highSpeedRecordingActive) runOnUiThreadAndWait(() -> {
+                previewView.getHolder().setFixedSize(activeRecordingSize.getWidth(), activeRecordingSize.getHeight());
+                updatePreviewLayout();
+            });
             recordingFile = new File(captureDirectory, safeName(captureId) + ".mp4");
             recorder = new MediaRecorder();
-            if (captureAudio) recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
             recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
             recorder.setOutputFile(recordingFile.getAbsolutePath());
-            recorder.setVideoEncodingBitRate(12_000_000);
-            recorder.setVideoFrameRate(recordingFrameRate);
-            recorder.setVideoSize(recordingSize.getWidth(), recordingSize.getHeight());
+            recorder.setVideoEncodingBitRate(highSpeedRecordingActive ? 16_000_000 : 12_000_000);
+            recorder.setVideoFrameRate(activeFrameRate);
+            recorder.setVideoSize(activeRecordingSize.getWidth(), activeRecordingSize.getHeight());
             recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
-            if (captureAudio) {
-                recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-                recorder.setAudioEncodingBitRate(192_000);
-                recorder.setAudioSamplingRate(48_000);
-            }
             CameraCharacteristics characteristics = cameraManager.getCameraCharacteristics(activeCameraId);
             Integer orientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION);
             Integer facing = characteristics.get(CameraCharacteristics.LENS_FACING);
@@ -237,42 +351,85 @@ final class NativeCameraManager {
             Surface recordSurface = recorder.getSurface();
             closeSession();
             previewSurface = previewView.getHolder().getSurface();
-            camera.createCaptureSession(Arrays.asList(previewSurface, recordSurface), new CameraCaptureSession.StateCallback() {
+            List<Surface> outputs = new ArrayList<>(Arrays.asList(previewSurface, recordSurface));
+            if (!highSpeedRecordingActive && analysisReader != null) outputs.add(analysisReader.getSurface());
+            CameraCaptureSession.StateCallback recordingCallback = new CameraCaptureSession.StateCallback() {
                 @Override public void onConfigured(CameraCaptureSession configured) {
                     session = configured;
                     try {
                         synchronized (frameMetadata) { frameMetadata.clear(); droppedFrameMetadata = 0; }
+                        synchronized (analysisFrameDiagnostics) { analysisFrameDiagnostics.clear(); droppedAnalysisFrames = 0; }
+                        highSpeedCaptureCallbackCount = 0;
                         CaptureRequest.Builder builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
+                        activeRecordingRequestTag="recording-"+captureId;
+                        builder.setTag(activeRecordingRequestTag);
+                        metadataSamplingStride=highSpeedRecordingActive?4:1;
                         builder.addTarget(previewSurface);
                         builder.addTarget(recordSurface);
-                        configureAuto(builder);
-                        session.setRepeatingRequest(builder.build(), captureCallback, cameraHandler);
+                        if (!highSpeedRecordingActive && analysisReader != null) builder.addTarget(analysisReader.getSurface());
+                        if (highSpeedRecordingActive) configureHighSpeedRecording(builder);
+                        else configureShotAnalysis(builder, false);
+                        if (highSpeedRecordingActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            CameraConstrainedHighSpeedCaptureSession highSpeedSession = (CameraConstrainedHighSpeedCaptureSession) session;
+                            highSpeedSession.setRepeatingBurst(highSpeedSession.createHighSpeedRequestList(builder.build()), captureCallback, cameraHandler);
+                        } else session.setRepeatingRequest(builder.build(), captureCallback, cameraHandler);
                         recorder.start();
+                        if (captureAudio) startPcmAudio(captureId);
                         recording = true;
                         JSONObject detail = event("recording-started", requestId);
                         put(detail, "cameraId", activeCameraId);
-                        put(detail, "width", recordingSize.getWidth());
-                        put(detail, "height", recordingSize.getHeight());
-                        put(detail, "frameRate", recordingFrameRate);
+                        put(detail, "width", activeRecordingSize.getWidth());
+                        put(detail, "height", activeRecordingSize.getHeight());
+                        put(detail, "frameRate", activeFrameRate);
+                        put(detail, "highSpeed", highSpeedRecordingActive);
                         put(detail, "mimeType", "video/mp4");
-                        put(detail, "audioEnabled", captureAudio);
+                        put(detail, "audioEnabled", pcmRecorder != null && pcmRecorder.isRunning());
+                        put(detail, "audioFormat", captureAudio ? "wav-pcm-s16le-48000-mono" : null);
+                        put(detail, "analysisWidth", highSpeedRecordingActive || analysisSize == null ? null : analysisSize.getWidth());
+                        put(detail, "analysisHeight", highSpeedRecordingActive || analysisSize == null ? null : analysisSize.getHeight());
+                        put(detail, "trackingProfile", trackingProfileActive);
                         emit(detail);
                     } catch (Exception error) {
+                        stopPcmAudio();
+                        try { recorder.stop(); } catch (Exception ignored) {}
                         recording = false;
+                        highSpeedRecordingActive = false;
                         releaseRecorder();
                         emit(error(requestId, error.getMessage()));
                         createPreviewSession("");
                     }
                 }
                 @Override public void onConfigureFailed(CameraCaptureSession failed) {
+                    if (highSpeedRecordingActive) {
+                        highSpeedRecordingActive = false;
+                        releaseRecorder();
+                        if (sweepProfileActive) {
+                            recording = false;
+                            emit(error(requestId, "Requested constrained high-speed session could not be configured."));
+                            createPreviewSession("");
+                        } else {
+                            highSpeedRecordingSize = null;
+                            highSpeedFrameRate = 0;
+                            highSpeedFpsRange = null;
+                            startRecordingNow(requestId, captureId);
+                        }
+                        return;
+                    }
                     recording = false;
                     releaseRecorder();
-                    emit(error(requestId, "Could not configure native video recording."));
-                    createPreviewSession("");
+                    if (disableAnalysisReader()) startRecordingNow(requestId, captureId);
+                    else {
+                        emit(error(requestId, "Could not configure native video recording."));
+                        createPreviewSession("");
+                    }
                 }
-            }, cameraHandler);
+            };
+            if (highSpeedRecordingActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                camera.createConstrainedHighSpeedCaptureSession(outputs, recordingCallback, cameraHandler);
+            } else camera.createCaptureSession(outputs, recordingCallback, cameraHandler);
         } catch (Exception error) {
             recording = false;
+            highSpeedRecordingActive = false;
             releaseRecorder();
             emit(error(requestId, error.getMessage()));
             if (camera != null) createPreviewSession("");
@@ -288,15 +445,19 @@ final class NativeCameraManager {
         try { session.stopRepeating(); } catch (Exception ignored) {}
         try { recorder.stop(); }
         catch (Exception error) {
+            stopPcmAudio();
             if (recordingFile != null) recordingFile.delete();
             recording = false;
+            highSpeedRecordingActive = false;
             releaseRecorder();
             emit(error(requestId, "Native recording could not be finalized: " + error.getMessage()));
             createPreviewSession("");
             return;
         }
+        boolean wasHighSpeed = highSpeedRecordingActive;
         recording = false;
         releaseRecorder();
+        JSONObject pcmAudio = stopPcmAudio();
         if (recordingFile != null && recordingFile.isFile()) mediaFiles.put(recordingFile.getName(), recordingFile);
         JSONObject detail = event("recording-stopped", requestId);
         if (recordingFile != null) {
@@ -304,11 +465,266 @@ final class NativeCameraManager {
             put(detail, "bytes", recordingFile.length());
             put(detail, "mimeType", "video/mp4");
         }
+        put(detail, "pcmAudio", pcmAudio);
+        put(detail, "highSpeed", wasHighSpeed);
         emit(detail);
+        highSpeedRecordingActive = false;
+        try {
+            runOnUiThreadAndWait(() -> {
+                previewView.getHolder().setFixedSize(previewSize.getWidth(), previewSize.getHeight());
+                updatePreviewLayout();
+            });
+        } catch (Exception ignored) {}
         createPreviewSession("");
     }
 
     void captureStill(String requestId, String captureId) {
+        postCamera(() -> captureStillNow(requestId, captureId, null, false));
+    }
+
+    void captureCalibrationStill(String requestId, String captureId, String optionsJson) {
+        JSONObject options;
+        try { options = new JSONObject(optionsJson == null ? "{}" : optionsJson); }
+        catch (Exception error) { emit(error(requestId, "Invalid calibration still options: " + error.getMessage())); return; }
+        postCamera(() -> captureStillNow(requestId, captureId, options, true));
+    }
+
+    void cancelCalibrationStill(String requestId) {
+        postCamera(() -> {
+            // Once paired, finish persisting and report the file before honoring cancellation.
+            if (!pendingStillWriting) failPendingStill(requestId, "Calibration still capture canceled.");
+        });
+    }
+
+    private void captureStillNow(String requestId, String captureId, JSONObject options, boolean strict) {
+        if (strict) {
+            if (recording || camera == null || session == null || stillReader == null || !pendingStillRequestId.isEmpty()) {
+                emit(error(requestId, "Full-resolution Camera2 calibration still capture is unavailable; no preview screenshot fallback was used."));
+                return;
+            }
+            pendingStillRequestId = requestId;
+            pendingStillCaptureId = safeName(captureId);
+            pendingStillOptions = options;
+            pendingStillStrict = true;
+            boolean reuseStillSession = calibrationStillSessionActive;
+            calibrationStillSessionActive = true;
+            cameraHandler.postDelayed(() -> {
+                if (requestId.equals(pendingStillRequestId) && !pendingStillWriting) {
+                    failPendingStill(requestId, "Timed out configuring or pairing the calibration JPEG.");
+                }
+            }, 8_000L);
+            if (reuseStillSession) {
+                submitCalibrationStill(session, requestId, options);
+                return;
+            }
+            closeSession();
+            try {
+                camera.createCaptureSession(Arrays.asList(stillReader.getSurface()), new CameraCaptureSession.StateCallback() {
+                    @Override public void onConfigured(CameraCaptureSession configured) {
+                        if (!requestId.equals(pendingStillRequestId) || !pendingStillStrict) {
+                            configured.close();
+                            return;
+                        }
+                        session = configured;
+                        submitCalibrationStill(configured, requestId, options);
+                    }
+                    @Override public void onConfigureFailed(CameraCaptureSession failed) {
+                        failPendingStill(requestId, "Camera2 could not configure a JPEG-only calibration session.");
+                    }
+                }, cameraHandler);
+            } catch (Exception error) { failPendingStill(requestId, "Could not create JPEG-only calibration session: " + error.getMessage()); }
+            return;
+        }
+        if (!recording && camera != null && session != null && stillReader != null && pendingStillRequestId.isEmpty()) {
+            try {
+                pendingStillRequestId = requestId;
+                pendingStillCaptureId = safeName(captureId);
+                pendingStillStrict = false;
+                CaptureRequest.Builder builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
+                builder.addTarget(stillReader.getSurface());
+                builder.setTag(requestId);
+                configureShotAnalysis(builder, calibrationProfileActive);
+                CameraCharacteristics characteristics = cameraManager.getCameraCharacteristics(activeCameraId);
+                Integer orientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION);
+                if (orientation != null) builder.set(CaptureRequest.JPEG_ORIENTATION, jpegOrientation(orientation, characteristics.get(CameraCharacteristics.LENS_FACING)));
+                builder.set(CaptureRequest.JPEG_QUALITY, (byte) 96);
+                session.capture(builder.build(), new CameraCaptureSession.CaptureCallback() {
+                    @Override public void onCaptureCompleted(CameraCaptureSession captureSession, CaptureRequest request, TotalCaptureResult result) {
+                        Object tag = request.getTag();
+                        if (tag instanceof String) pairStillResult((String) tag, result);
+                    }
+                    @Override public void onCaptureFailed(CameraCaptureSession captureSession, CaptureRequest request, android.hardware.camera2.CaptureFailure failure) {
+                        String failedRequest = request.getTag() instanceof String ? (String) request.getTag() : pendingStillRequestId;
+                        failPendingStill(failedRequest, "Full-resolution Camera2 still capture failed (reason " + failure.getReason() + ").");
+                    }
+                }, cameraHandler);
+                cameraHandler.postDelayed(() -> {
+                    if (requestId.equals(pendingStillRequestId) && !pendingStillWriting) failPendingStill(requestId, "Timed out pairing the still JPEG with its Camera2 capture result.");
+                }, 8_000L);
+                return;
+            } catch (Exception error) {
+                failPendingStill(requestId, error.getMessage());
+            }
+        }
+        capturePreviewStill(requestId, captureId);
+    }
+
+    private void submitCalibrationStill(CameraCaptureSession configured, String requestId, JSONObject options) {
+        try {
+            CaptureRequest.Builder builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
+            builder.addTarget(stillReader.getSurface());
+            builder.setTag(requestId);
+            configureCalibrationStill(builder, options);
+            Integer orientation = cameraManager.getCameraCharacteristics(activeCameraId).get(CameraCharacteristics.SENSOR_ORIENTATION);
+            if (orientation != null) {
+                int jpegRotation = jpegOrientation(orientation, cameraManager.getCameraCharacteristics(activeCameraId).get(CameraCharacteristics.LENS_FACING));
+                if (options.optBoolean("unrotated",false)) jpegRotation=0;
+                builder.set(CaptureRequest.JPEG_ORIENTATION, jpegRotation);
+                put(options, "jpegOrientationDeg", jpegRotation);
+            }
+            builder.set(CaptureRequest.JPEG_QUALITY, (byte) 96);
+            configured.capture(builder.build(), new CameraCaptureSession.CaptureCallback() {
+                @Override public void onCaptureCompleted(CameraCaptureSession captureSession, CaptureRequest request, TotalCaptureResult result) {
+                    Object tag = request.getTag();
+                    if (tag instanceof String) pairStillResult((String) tag, result);
+                }
+                @Override public void onCaptureFailed(CameraCaptureSession captureSession, CaptureRequest request, android.hardware.camera2.CaptureFailure failure) {
+                    failPendingStill(requestId, "Calibration JPEG capture failed (reason " + failure.getReason() + ").");
+                }
+            }, cameraHandler);
+        } catch (Exception error) { failPendingStill(requestId, "Could not submit calibration JPEG request: " + error.getMessage()); }
+    }
+
+    private void configureCalibrationStill(CaptureRequest.Builder builder, JSONObject options) throws Exception {
+        CameraCharacteristics characteristics = cameraManager.getCameraCharacteristics(activeCameraId);
+        long requestedExposure = options.optLong("exposureTimeNs", 100_000_000L);
+        int requestedIso = options.optInt("iso", 100);
+        Float requestedFocus = options.has("focusDistanceDiopters") && !options.isNull("focusDistanceDiopters")
+                ? (float) options.optDouble("focusDistanceDiopters") : lastFocusDistance;
+        Range<Long> exposureRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+        Range<Integer> sensitivityRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+        Range<Float> focusRange = characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) == null
+                ? null : new Range<>(0f, characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE));
+        long exposure = exposureRange == null ? requestedExposure : clamp(requestedExposure, exposureRange.getLower(), exposureRange.getUpper());
+        int iso = sensitivityRange == null ? requestedIso : (int) clamp(requestedIso, sensitivityRange.getLower(), sensitivityRange.getUpper());
+        builder.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
+        int[] aeModes = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES);
+        if (!contains(aeModes, CaptureRequest.CONTROL_AE_MODE_OFF)) throw new IllegalStateException("Camera does not expose AE_OFF for calibration still capture.");
+        builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF);
+        builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure);
+        builder.set(CaptureRequest.SENSOR_SENSITIVITY, iso);
+        long minDuration = stillSize == null ? 0L : cameraManager.getCameraCharacteristics(activeCameraId)
+                .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP).getOutputMinFrameDuration(ImageFormat.JPEG, stillSize);
+        builder.set(CaptureRequest.SENSOR_FRAME_DURATION, Math.max(minDuration, exposure));
+        int[] afModes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
+        if (!contains(afModes, CaptureRequest.CONTROL_AF_MODE_OFF)) throw new IllegalStateException("Camera does not expose AF_OFF for calibrated focus.");
+        if (requestedFocus == null) throw new IllegalStateException("No measured focus distance is available; focus must be metered before a calibration burst.");
+        float focus = focusRange == null ? requestedFocus : Math.max(focusRange.getLower(), Math.min(focusRange.getUpper(), requestedFocus));
+        builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF);
+        builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, focus);
+        int[] videoStabilization = characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES);
+        if (contains(videoStabilization, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)) {
+            builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF);
+        }
+        int[] opticalStabilization = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION);
+        if (contains(opticalStabilization, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)) {
+            builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF);
+        }
+        Boolean awbLockAvailable = characteristics.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE);
+        if (Boolean.TRUE.equals(awbLockAvailable)) builder.set(CaptureRequest.CONTROL_AWB_LOCK, true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            int[] modes=characteristics.get(CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES);
+            if (contains(modes,CaptureRequest.DISTORTION_CORRECTION_MODE_OFF)) builder.set(CaptureRequest.DISTORTION_CORRECTION_MODE,CaptureRequest.DISTORTION_CORRECTION_MODE_OFF);
+            else if (modes!=null && modes.length>0) throw new IllegalStateException("Calibration requires distortion correction OFF.");
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            int[] modes=characteristics.get(CameraCharacteristics.SCALER_AVAILABLE_ROTATE_AND_CROP_MODES);
+            if (contains(modes,CaptureRequest.SCALER_ROTATE_AND_CROP_NONE)) builder.set(CaptureRequest.SCALER_ROTATE_AND_CROP,CaptureRequest.SCALER_ROTATE_AND_CROP_NONE);
+        }
+        options.put("requestedExposureTimeNs", requestedExposure);
+        options.put("requestedIso", requestedIso);
+        options.put("requestedFocusDistanceDiopters", requestedFocus);
+        options.put("selectedExposureTimeNs", exposure);
+        options.put("selectedIso", iso);
+        options.put("selectedFocusDistanceDiopters", focus);
+    }
+
+    private void pairStillResult(String requestId, TotalCaptureResult result) {
+        if (!requestId.equals(pendingStillRequestId)) return;
+        Long timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP);
+        if (timestamp == null) { failPendingStill(requestId, "CaptureResult did not provide SENSOR_TIMESTAMP."); return; }
+        try {
+            StillCapturePairer.Pair<byte[], JSONObject> pair = stillCapturePairer.addResult(timestamp, captureSettings(result));
+            if (pair != null) completeStillPair(pair);
+        } catch (Exception error) { failPendingStill(requestId, error.getMessage()); }
+    }
+
+    private void completeStillPair(StillCapturePairer.Pair<byte[], JSONObject> pair) {
+        byte[] bytes = pair.image;
+        JSONObject settings = pair.result;
+        long timestamp = pair.timestampNs;
+        String requestId = pendingStillRequestId;
+        String captureId = pendingStillCaptureId;
+        JSONObject options = pendingStillOptions;
+        pendingStillStrict = false;
+        pendingStillWriting = true;
+        final int width = stillSize == null ? stillReader.getWidth() : stillSize.getWidth();
+        final int height = stillSize == null ? stillReader.getHeight() : stillSize.getHeight();
+        put(settings, "sensorTimestampNs", timestamp);
+        put(settings, "stillRequestId", requestId);
+        put(settings, "requestedStill", options);
+        // Keep the JPEG-only session for the whole bracket; profile restoration
+        // explicitly returns to preview after the last persisted still.
+        stillIoExecutor.execute(() -> {
+            try {
+                File file = new File(captureDirectory, captureId + ".jpg");
+                if (!file.createNewFile()) throw new java.io.IOException("Capture file already exists: " + file.getName());
+                try (FileOutputStream output = new FileOutputStream(file)) { output.write(bytes); }
+                mediaFiles.put(file.getName(), file);
+                JSONObject detail = event("still-captured", requestId);
+                put(detail, "url", "https://appassets.androidplatform.net/native-media/" + file.getName());
+                put(detail, "sourceName", file.getName());
+                put(detail, "bytes", file.length());
+                put(detail, "mimeType", "image/jpeg");
+                put(detail, "source", "camera2-full-resolution-jpeg");
+                put(detail, "width", width);
+                put(detail, "height", height);
+                put(detail, "imageTimestampNs", timestamp);
+                put(detail, "appliedSettings", settings);
+                postCamera(() -> finishStillWrite(requestId, detail));
+            } catch (Exception error) {
+                JSONObject failure = error(requestId, "Could not persist paired calibration still: " + error.getMessage());
+                postCamera(() -> finishStillWrite(requestId, failure));
+            }
+        });
+    }
+
+    private void finishStillWrite(String requestId, JSONObject detail) {
+        // Serialize pending-state release before publishing the event: JS may immediately
+        // submit the next still or close the camera in response to this event.
+        if (requestId.equals(pendingStillRequestId)) {
+            pendingStillWriting = false;
+            stillCapturePairer.clear();
+            pendingStillRequestId = "";
+            pendingStillCaptureId = "";
+            pendingStillOptions = null;
+        }
+        emit(detail);
+    }
+
+    private void failPendingStill(String requestId, String message) {
+        if (requestId == null || !requestId.equals(pendingStillRequestId)) return;
+        boolean restorePreview = pendingStillStrict;
+        pendingStillStrict = false;
+        stillCapturePairer.clear();
+        pendingStillRequestId = "";
+        pendingStillCaptureId = "";
+        pendingStillOptions = null;
+        emit(error(requestId, message));
+        if (restorePreview && camera != null && cameraRequested) createPreviewSession("");
+    }
+
+    private void capturePreviewStill(String requestId, String captureId) {
         activity.runOnUiThread(() -> {
             try {
                 int width = Math.max(1, preview.getWidth());
@@ -328,12 +744,128 @@ final class NativeCameraManager {
                         put(detail, "url", "https://appassets.androidplatform.net/native-media/" + file.getName());
                         put(detail, "bytes", file.length());
                         put(detail, "mimeType", "image/jpeg");
+                        put(detail, "source", "preview-pixel-copy");
+                        put(detail, "width", width);
+                        put(detail, "height", height);
+                        put(detail, "appliedSettings", lastAppliedSettings);
                         emit(detail);
                     } catch (Exception error) { emit(error(requestId, error.getMessage())); }
                     finally { bitmap.recycle(); }
                 }, new Handler(Looper.getMainLooper()));
             } catch (Exception error) { emit(error(requestId, error.getMessage())); }
         });
+    }
+
+    private void saveFullResolutionStill(ImageReader reader) {
+        Image image = null;
+        try {
+            image = reader.acquireNextImage();
+            if (image == null || pendingStillRequestId.isEmpty()) return;
+            ByteBuffer buffer = image.getPlanes()[0].getBuffer();
+            byte[] bytes = new byte[buffer.remaining()];
+            buffer.get(bytes);
+            StillCapturePairer.Pair<byte[], JSONObject> pair = stillCapturePairer.addImage(image.getTimestamp(), bytes);
+            if (pair != null) completeStillPair(pair);
+            if (stillCapturePairer.pendingCount() > 2) failPendingStill(pendingStillRequestId, "Received unmatched JPEG buffers beyond the bounded still queue.");
+        } catch (Exception error) {
+            if (!pendingStillRequestId.isEmpty()) failPendingStill(pendingStillRequestId, error.getMessage());
+        } finally {
+            if (image != null) image.close();
+        }
+    }
+
+    private void consumeAnalysisFrame(ImageReader reader) {
+        Image image = null;
+        try {
+            image = reader.acquireLatestImage();
+            if (image == null || !recording) return;
+            Image.Plane plane = image.getPlanes()[0];
+            ByteBuffer buffer = plane.getBuffer();
+            int width = image.getWidth();
+            int height = image.getHeight();
+            int rowStride = plane.getRowStride();
+            int pixelStride = plane.getPixelStride();
+            int[] histogram = new int[256];
+            long total = 0;
+            int samples = 0;
+            int clipped = 0;
+            int bright = 0;
+            final int step = 8;
+            for (int y = 0; y < height; y += step) {
+                int row = y * rowStride;
+                for (int x = 0; x < width; x += step) {
+                    int index = row + x * pixelStride;
+                    if (index >= buffer.limit()) break;
+                    int value = buffer.get(index) & 0xff;
+                    histogram[value] += 1;
+                    total += value;
+                    samples += 1;
+                    if (value >= 250) clipped += 1;
+                    if (value >= 235) bright += 1;
+                }
+            }
+            JSONArray diagnostic = new JSONArray();
+            add(diagnostic, image.getTimestamp());
+            add(diagnostic, SystemClock.elapsedRealtimeNanos());
+            add(diagnostic, width);
+            add(diagnostic, height);
+            add(diagnostic, samples);
+            add(diagnostic, samples == 0 ? null : (double) total / samples);
+            add(diagnostic, histogramPercentile(histogram, samples, .95));
+            add(diagnostic, histogramPercentile(histogram, samples, .99));
+            add(diagnostic, samples == 0 ? null : (double) clipped / samples);
+            add(diagnostic, samples == 0 ? null : (double) bright / samples);
+            synchronized (analysisFrameDiagnostics) {
+                if (analysisFrameDiagnostics.size() < 10_000) analysisFrameDiagnostics.add(diagnostic);
+                else droppedAnalysisFrames += 1;
+            }
+        } catch (Exception ignored) {
+            synchronized (analysisFrameDiagnostics) { droppedAnalysisFrames += 1; }
+        } finally {
+            if (image != null) image.close();
+        }
+    }
+
+    private static Integer histogramPercentile(int[] histogram, int samples, double fraction) {
+        if (samples <= 0) return null;
+        int target = Math.max(1, (int) Math.ceil(samples * fraction));
+        int cumulative = 0;
+        for (int value = 0; value < histogram.length; value += 1) {
+            cumulative += histogram[value];
+            if (cumulative >= target) return value;
+        }
+        return 255;
+    }
+
+    private void startPcmAudio(String captureId) throws Exception {
+        File wav = new File(captureDirectory, safeName(captureId) + ".wav");
+        File metadata = new File(captureDirectory, safeName(captureId) + "-audio.json");
+        NativePcmRecorder next = new NativePcmRecorder();
+        next.start(wav, metadata);
+        pcmRecorder = next;
+        pcmAudioFile = wav;
+        pcmMetadataFile = metadata;
+    }
+
+    private JSONObject stopPcmAudio() {
+        NativePcmRecorder active = pcmRecorder;
+        if (active == null) return null;
+        JSONObject metadata = active.stop();
+        metadata.remove("audioLevels");
+        if (pcmAudioFile != null && pcmAudioFile.isFile()) {
+            mediaFiles.put(pcmAudioFile.getName(), pcmAudioFile);
+            put(metadata, "wavBytes", pcmAudioFile.length());
+            put(metadata, "wavSourceName", pcmAudioFile.getName());
+        }
+        if (pcmMetadataFile != null && pcmMetadataFile.isFile()) {
+            mediaFiles.put(pcmMetadataFile.getName(), pcmMetadataFile);
+            put(metadata, "metadataBytes", pcmMetadataFile.length());
+            put(metadata, "metadataSourceName", pcmMetadataFile.getName());
+        }
+        pcmRecorder = null;
+        pcmAudioFile = null;
+        pcmMetadataFile = null;
+        return metadata;
     }
 
     void stop(String requestId) {
@@ -372,6 +904,7 @@ final class NativeCameraManager {
                 if (recordingFile != null) recordingFile.delete();
                 put(detail, "recordingError", error.getMessage());
             }
+            put(detail, "pcmAudio", stopPcmAudio());
         }
         cameraRequested = false;
         startRequestId = "";
@@ -386,6 +919,12 @@ final class NativeCameraManager {
         put(state, "recording", recording);
         put(state, "audioEnabled", captureAudio);
         put(state, "cameraId", activeCameraId);
+        put(state, "profile", activeProfileName());
+        put(state, "trackingExposureTimeNs", trackingExposureTimeNs);
+        put(state, "sweepConfiguration", sweepProfileActive ? sweepConfigurationJson() : null);
+        put(state, "analysisSize", analysisSize == null ? null : sizeJson(analysisSize));
+        put(state, "pcmRecording", pcmRecorder != null && pcmRecorder.isRunning());
+        put(state, "appliedSettings", lastAppliedSettings);
         return state.toString();
     }
 
@@ -399,7 +938,17 @@ final class NativeCameraManager {
             droppedFrameMetadata = 0;
         }
         put(root, "frames", frames);
-        put(root, "layout", new JSONArray(Arrays.asList("sensorTimestampNs", "receivedElapsedRealtimeNs", "receivedEpochMs", "frameNumber", "exposureTimeNs", "iso", "frameDurationNs", "rollingShutterSkewNs", "focusDistanceDiopters", "focalLengthMm", "aperture", "aeState", "awbState", "afState", "cropLeft", "cropTop", "cropRight", "cropBottom", "redGain", "greenEvenGain", "greenOddGain", "blueGain")));
+        put(root, "captureResultSamplingStride", metadataSamplingStride);
+        put(root, "layout", new JSONArray(Arrays.asList("sensorTimestampNs", "receivedElapsedRealtimeNs", "receivedEpochMs", "frameNumber", "exposureTimeNs", "iso", "frameDurationNs", "rollingShutterSkewNs", "focusDistanceDiopters", "focalLengthMm", "aperture", "aeState", "awbState", "afState", "cropLeft", "cropTop", "cropRight", "cropBottom", "redGain", "greenEvenGain", "greenOddGain", "blueGain", "videoStabilizationMode", "opticalStabilizationMode", "distortionCorrectionMode", "rotateAndCrop", "zoomRatio", "activePhysicalCameraId", "edgeMode", "noiseReductionMode", "aeLock", "awbLock")));
+        JSONArray analysisFrames = new JSONArray();
+        synchronized (analysisFrameDiagnostics) {
+            for (JSONArray frame : analysisFrameDiagnostics) analysisFrames.put(frame);
+            analysisFrameDiagnostics.clear();
+            put(root, "droppedAnalysisFrames", droppedAnalysisFrames);
+            droppedAnalysisFrames = 0;
+        }
+        put(root, "analysisFrames", analysisFrames);
+        put(root, "analysisLayout", new JSONArray(Arrays.asList("sensorTimestampNs", "receivedElapsedRealtimeNs", "width", "height", "sampleCount", "meanY", "p95Y", "p99Y", "clippedFraction", "brightFraction")));
         return root.toString();
     }
 
@@ -432,13 +981,35 @@ final class NativeCameraManager {
         return state.toString();
     }
 
+    String liveAudioStateJson() {
+        NativePcmRecorder active = pcmRecorder;
+        return active == null ? "{\"running\":false}" : active.liveStateJson().toString();
+    }
+
+    String storeDeveloperText(String filename, String content) {
+        String safe = safeName(filename == null ? "developer-artifact.json" : filename);
+        File file = new File(captureDirectory, safe);
+        try (FileOutputStream output = new FileOutputStream(file)) {
+            output.write((content == null ? "" : content).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            mediaFiles.put(file.getName(), file);
+            JSONObject result = new JSONObject();
+            put(result, "sourceName", file.getName());
+            put(result, "bytes", file.length());
+            return result.toString();
+        } catch (Exception error) {
+            JSONObject result = new JSONObject();
+            put(result, "error", error.getMessage());
+            return result.toString();
+        }
+    }
+
     String clearStoredMedia() {
         int deleted = 0;
         long bytes = 0;
         File active = recording ? recordingFile : null;
         File[] stored = captureDirectory.listFiles(File::isFile);
         if (stored != null) for (File file : stored) {
-            if (active != null && active.equals(file)) continue;
+            if (isActiveRecordingFile(file)) continue;
             long length = Math.max(0, file.length());
             if (file.delete()) {
                 mediaFiles.remove(file.getName());
@@ -455,7 +1026,7 @@ final class NativeCameraManager {
 
     boolean deleteStoredMedia(String name) {
         File file = mediaFile(name);
-        if (file == null || (recording && recordingFile != null && recordingFile.equals(file))) return false;
+        if (file == null || isActiveRecordingFile(file)) return false;
         boolean deleted = file.delete();
         if (deleted) mediaFiles.remove(file.getName());
         return deleted;
@@ -486,6 +1057,15 @@ final class NativeCameraManager {
 
     private final CameraCaptureSession.CaptureCallback captureCallback = new CameraCaptureSession.CaptureCallback() {
         @Override public void onCaptureCompleted(CameraCaptureSession session, CaptureRequest request, TotalCaptureResult result) {
+            lastFocusDistance = result.get(CaptureResult.LENS_FOCUS_DISTANCE);
+            lastExposureTimeNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+            lastIso = result.get(CaptureResult.SENSOR_SENSITIVITY);
+            boolean recordingRequest=activeRecordingRequestTag.equals(request.getTag());
+            long highSpeedIndex = highSpeedRecordingActive&&recordingRequest ? highSpeedCaptureCallbackCount++ : 0;
+            // JSON construction and retained metadata at 240 callbacks/s can delay
+            // the camera handler.  Sample settings at 8 Hz and timing metadata at
+            // 60 Hz; encoded-frame PTS remains the source for per-frame timing.
+            if (!highSpeedRecordingActive || highSpeedIndex % 30 == 0) lastAppliedSettings = captureSettings(result);
             if (!pendingPreviewRequestId.isEmpty()) {
                 String requestId = pendingPreviewRequestId;
                 pendingPreviewRequestId = "";
@@ -496,9 +1076,21 @@ final class NativeCameraManager {
                 put(detail, "frameRate", recordingFrameRate);
                 put(detail, "audioEnabled", captureAudio);
                 put(detail, "focalLengthMm", result.get(CaptureResult.LENS_FOCAL_LENGTH));
+                put(detail, "stillWidth", stillSize == null ? null : stillSize.getWidth());
+                put(detail, "stillHeight", stillSize == null ? null : stillSize.getHeight());
+                put(detail, "appliedSettings", lastAppliedSettings);
                 emit(detail);
             }
-            if (!recording) return;
+            if (!pendingProfileRequestId.isEmpty()) {
+                String requestId = pendingProfileRequestId;
+                pendingProfileRequestId = "";
+                JSONObject detail = event("camera-profile-applied", requestId);
+                put(detail, "profile", activeProfileName());
+                put(detail, "appliedSettings", lastAppliedSettings);
+                emit(detail);
+            }
+            if (!recording||!recordingRequest) return;
+            if (highSpeedRecordingActive && highSpeedIndex % 4 != 0) return;
             JSONArray frame = new JSONArray();
             add(frame, result.get(CaptureResult.SENSOR_TIMESTAMP));
             add(frame, SystemClock.elapsedRealtimeNanos());
@@ -518,34 +1110,340 @@ final class NativeCameraManager {
             add(frame, crop == null ? null : crop.left); add(frame, crop == null ? null : crop.top); add(frame, crop == null ? null : crop.right); add(frame, crop == null ? null : crop.bottom);
             RggbChannelVector gains = result.get(CaptureResult.COLOR_CORRECTION_GAINS);
             add(frame, gains == null ? null : gains.getRed()); add(frame, gains == null ? null : gains.getGreenEven()); add(frame, gains == null ? null : gains.getGreenOdd()); add(frame, gains == null ? null : gains.getBlue());
+            add(frame, result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE));
+            add(frame, result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE));
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) add(frame, result.get(CaptureResult.DISTORTION_CORRECTION_MODE)); else add(frame, null);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(frame, result.get(CaptureResult.SCALER_ROTATE_AND_CROP)); else add(frame, null);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) add(frame, result.get(CaptureResult.CONTROL_ZOOM_RATIO)); else add(frame, null);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add(frame, result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)); else add(frame, null);
+            add(frame, result.get(CaptureResult.EDGE_MODE));
+            add(frame, result.get(CaptureResult.NOISE_REDUCTION_MODE));
+            add(frame, result.get(CaptureResult.CONTROL_AE_LOCK));
+            add(frame, result.get(CaptureResult.CONTROL_AWB_LOCK));
             synchronized (frameMetadata) { if (frameMetadata.size() < 10_000) frameMetadata.add(frame); else droppedFrameMetadata += 1; }
         }
     };
 
-    private void configureAuto(CaptureRequest.Builder builder) {
+    void setCalibrationProfile(String requestId, boolean enabled) {
+        setCalibrationProfile(requestId, enabled, 0);
+    }
+
+    private void setCalibrationProfile(String requestId, boolean enabled, int attempts) {
+        postCamera(() -> {
+            // A canceled/failed still may already be rebuilding preview. Wait for
+            // that serialized transition instead of racing its onConfigured callback.
+            if (camera != null && cameraRequested && session == null && !recording && attempts < 160) {
+                cameraHandler.postDelayed(() -> setCalibrationProfile(requestId, enabled, attempts + 1), 50L);
+                return;
+            }
+            if (camera == null || session == null || recording) {
+                emit(error(requestId, recording ? "Calibration camera locking is unavailable while recording." : "Native camera is not ready."));
+                return;
+            }
+            try {
+                calibrationProfileActive = enabled;
+                if (enabled) trackingProfileActive = false;
+                if (calibrationStillSessionActive) {
+                    pendingProfileRequestId = requestId;
+                    createPreviewSession("");
+                    return;
+                }
+                CaptureRequest.Builder builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                builder.addTarget(previewSurface);
+                configureShotAnalysis(builder, enabled);
+                pendingProfileRequestId = requestId;
+                session.setRepeatingRequest(builder.build(), captureCallback, cameraHandler);
+            } catch (Exception error) {
+                pendingProfileRequestId = "";
+                emit(error(requestId, error.getMessage()));
+            }
+        });
+    }
+
+    void setTrackingProfile(String requestId, boolean enabled, long exposureTimeNs) {
+        postCamera(() -> {
+            if (camera == null || session == null || recording) {
+                emit(error(requestId, recording ? "Tracking camera locking is unavailable while recording." : "Native camera is not ready."));
+                return;
+            }
+            try {
+                trackingProfileActive = enabled;
+                trackingExposureTimeNs = Math.max(200_000L, Math.min(20_000_000L, exposureTimeNs));
+                if (enabled) calibrationProfileActive = false;
+                CaptureRequest.Builder builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                builder.addTarget(previewSurface);
+                configureShotAnalysis(builder, calibrationProfileActive);
+                pendingProfileRequestId = requestId;
+                session.setRepeatingRequest(builder.build(), captureCallback, cameraHandler);
+            } catch (Exception error) {
+                pendingProfileRequestId = "";
+                emit(error(requestId, error.getMessage()));
+            }
+        });
+    }
+
+    String configureSweep(String configurationJson) {
+        JSONObject result = new JSONObject();
+        if (cameraRequested || camera != null || recording) {
+            put(result, "error", "Stop the native camera before changing sweep configuration.");
+            return result.toString();
+        }
+        try {
+            JSONObject configuration = new JSONObject(configurationJson == null ? "{}" : configurationJson);
+            sweepProfileActive = configuration.optBoolean("enabled", true);
+            sweepHighSpeed = sweepProfileActive && configuration.optBoolean("highSpeed", false);
+            sweepManual = sweepProfileActive && configuration.optBoolean("manual", false);
+            sweepWidth = Math.max(176, configuration.optInt("width", 3840));
+            sweepHeight = Math.max(144, configuration.optInt("height", 2160));
+            sweepFrameRate = Math.max(1, configuration.optInt("fps", sweepHighSpeed ? 120 : 30));
+            sweepAeCompensation = configuration.has("aeCompensation") && !configuration.isNull("aeCompensation")
+                    ? configuration.getInt("aeCompensation") : null;
+            sweepExposureTimeNs = configuration.has("exposureTimeUs") && !configuration.isNull("exposureTimeUs")
+                    ? Math.max(1L, configuration.getLong("exposureTimeUs")) * 1_000L : null;
+            sweepIso = configuration.has("iso") && !configuration.isNull("iso")
+                    ? Math.max(1, configuration.getInt("iso")) : null;
+            sweepFocusDistance = configuration.has("focusDistanceDiopters") && !configuration.isNull("focusDistanceDiopters")
+                    ? (float)Math.max(0,configuration.getDouble("focusDistanceDiopters")) : null;
+            put(result, "ok", true);
+            put(result, "configuration", sweepConfigurationJson());
+        } catch (Exception error) {
+            put(result, "error", error.getMessage());
+        }
+        return result.toString();
+    }
+
+    private JSONObject sweepConfigurationJson() {
+        JSONObject configuration = new JSONObject();
+        put(configuration, "enabled", sweepProfileActive);
+        put(configuration, "highSpeed", sweepHighSpeed);
+        put(configuration, "manual", sweepManual);
+        put(configuration, "width", sweepWidth);
+        put(configuration, "height", sweepHeight);
+        put(configuration, "fps", sweepFrameRate);
+        put(configuration, "aeCompensation", sweepAeCompensation);
+        put(configuration, "exposureTimeNs", sweepExposureTimeNs);
+        put(configuration, "iso", sweepIso);
+        put(configuration, "focusDistanceDiopters", sweepFocusDistance);
+        return configuration;
+    }
+
+    private void configureShotAnalysis(CaptureRequest.Builder builder, boolean lockCalibration) {
         builder.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
         builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
         builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO);
         try {
             CameraCharacteristics characteristics = cameraManager.getCameraCharacteristics(activeCameraId);
+            boolean manualSweep = sweepProfileActive && sweepManual && sweepExposureTimeNs != null && sweepIso != null;
+            boolean manualTracking = !manualSweep && trackingProfileActive && lastExposureTimeNs != null && lastIso != null
+                    && contains(characteristics.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES), CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR)
+                    && contains(characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES), CaptureRequest.CONTROL_AE_MODE_OFF);
+            if (manualSweep) {
+                Range<Long> exposureRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+                Range<Integer> isoRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+                long exposure = exposureRange == null ? sweepExposureTimeNs : clamp(sweepExposureTimeNs, exposureRange.getLower(), exposureRange.getUpper());
+                int iso = isoRange == null ? sweepIso : (int) clamp(sweepIso, isoRange.getLower(), isoRange.getUpper());
+                builder.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_OFF);
+                builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF);
+                builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure);
+                builder.set(CaptureRequest.SENSOR_SENSITIVITY, iso);
+                builder.set(CaptureRequest.SENSOR_FRAME_DURATION, Math.max(exposure, 1_000_000_000L / Math.max(1, recordingFrameRate)));
+            } else if (manualTracking) {
+                Range<Long> exposureRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+                Range<Integer> isoRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+                long exposure = exposureRange == null ? trackingExposureTimeNs : clamp(trackingExposureTimeNs, exposureRange.getLower(), exposureRange.getUpper());
+                long scaledIso = Math.round((double) lastIso * lastExposureTimeNs / Math.max(1L, exposure));
+                int iso = isoRange == null ? (int) Math.max(1, Math.min(Integer.MAX_VALUE, scaledIso)) : (int) clamp(scaledIso, isoRange.getLower(), isoRange.getUpper());
+                builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF);
+                builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure);
+                builder.set(CaptureRequest.SENSOR_SENSITIVITY, iso);
+                int targetFrameRate = highSpeedRecordingActive ? highSpeedFrameRate : recordingFrameRate;
+                builder.set(CaptureRequest.SENSOR_FRAME_DURATION, Math.max(exposure, 1_000_000_000L / Math.max(1, targetFrameRate)));
+            } else if (sweepProfileActive && sweepAeCompensation != null) {
+                Range<Integer> compensationRange = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
+                int compensation = compensationRange == null ? sweepAeCompensation
+                        : (int) clamp(sweepAeCompensation, compensationRange.getLower(), compensationRange.getUpper());
+                builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, compensation);
+            } else if (trackingProfileActive) {
+                // Some logical/ultrawide cameras (including the A34 used for development)
+                // do not expose MANUAL_SENSOR. Bias their normal AE as dark as the device
+                // permits so it chooses a shorter exposure and leaves gain to compensate.
+                Range<Integer> compensationRange = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
+                if (compensationRange != null && compensationRange.getLower() < 0) {
+                    builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, compensationRange.getLower());
+                }
+            }
+            int[] videoStabilizationModes = characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES);
+            if (contains(videoStabilizationModes, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)) builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF);
+            int[] opticalStabilizationModes = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION);
+            if (contains(opticalStabilizationModes, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)) builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF);
             int[] afModes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
-            if (contains(afModes, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)) builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
+            Float fixedFocus=sweepProfileActive&&sweepFocusDistance!=null?sweepFocusDistance:(lockCalibration||trackingProfileActive?lastFocusDistance:null);
+            if (fixedFocus != null && contains(afModes, CaptureRequest.CONTROL_AF_MODE_OFF)) {
+                builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF);
+                Float maximum=characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
+                builder.set(CaptureRequest.LENS_FOCUS_DISTANCE,maximum==null?fixedFocus:Math.min(maximum,fixedFocus));
+            } else if (contains(afModes, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)) builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
             else if (contains(afModes, CaptureRequest.CONTROL_AF_MODE_AUTO)) builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO);
             else builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF);
+            Boolean aeLockAvailable = characteristics.get(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE);
+            Boolean awbLockAvailable = characteristics.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE);
+            if (Boolean.TRUE.equals(aeLockAvailable)) builder.set(CaptureRequest.CONTROL_AE_LOCK, lockCalibration && !manualTracking && !manualSweep);
+            if (Boolean.TRUE.equals(awbLockAvailable)) builder.set(CaptureRequest.CONTROL_AWB_LOCK, lockCalibration || trackingProfileActive || sweepProfileActive);
+            int[] antibandingModes = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES);
+            if (contains(antibandingModes, CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO)) builder.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 int[] rotateModes = characteristics.get(CameraCharacteristics.SCALER_AVAILABLE_ROTATE_AND_CROP_MODES);
-                if (contains(rotateModes, CaptureRequest.SCALER_ROTATE_AND_CROP_AUTO)) builder.set(CaptureRequest.SCALER_ROTATE_AND_CROP, CaptureRequest.SCALER_ROTATE_AND_CROP_AUTO);
+                if (contains(rotateModes, CaptureRequest.SCALER_ROTATE_AND_CROP_NONE)) builder.set(CaptureRequest.SCALER_ROTATE_AND_CROP, CaptureRequest.SCALER_ROTATE_AND_CROP_NONE);
             }
-            Range<Integer>[] ranges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
-            if (ranges != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                int[] distortionModes = characteristics.get(CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES);
+                if (contains(distortionModes, CaptureRequest.DISTORTION_CORRECTION_MODE_OFF)) builder.set(CaptureRequest.DISTORTION_CORRECTION_MODE, CaptureRequest.DISTORTION_CORRECTION_MODE_OFF);
+                else if (contains(distortionModes, CaptureRequest.DISTORTION_CORRECTION_MODE_FAST)) builder.set(CaptureRequest.DISTORTION_CORRECTION_MODE, CaptureRequest.DISTORTION_CORRECTION_MODE_FAST);
+                else if (contains(distortionModes, CaptureRequest.DISTORTION_CORRECTION_MODE_HIGH_QUALITY)) builder.set(CaptureRequest.DISTORTION_CORRECTION_MODE, CaptureRequest.DISTORTION_CORRECTION_MODE_HIGH_QUALITY);
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Range<Float> zoomRange = characteristics.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+                if (zoomRange != null && zoomRange.contains(1f)) builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, 1f);
+            }
+            int[] edgeModes = characteristics.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES);
+            if (contains(edgeModes, CaptureRequest.EDGE_MODE_OFF)) builder.set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_OFF);
+            int[] noiseModes = characteristics.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES);
+            if (contains(noiseModes, CaptureRequest.NOISE_REDUCTION_MODE_FAST)) builder.set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_FAST);
+            if (highSpeedRecordingActive && highSpeedFrameRate > 0) {
+                builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, highSpeedFpsRange == null ? new Range<>(highSpeedFrameRate, highSpeedFrameRate) : highSpeedFpsRange);
+            } else {
+                Range<Integer>[] ranges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
                 Range<Integer> best = null;
-                for (Range<Integer> range : ranges) {
+                if (ranges != null) for (Range<Integer> range : ranges) {
                     if (range.getUpper() < 30 || range.getUpper() > recordingFrameRate) continue;
                     if (best == null || range.getUpper() > best.getUpper() || (range.getUpper().equals(best.getUpper()) && range.getLower() > best.getLower())) best = range;
                 }
                 if (best != null) builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, best);
             }
         } catch (Exception ignored) {}
+    }
+
+    private void configureHighSpeedRecording(CaptureRequest.Builder builder) {
+        // Keep constrained-high-speed requests deliberately minimal. Some Samsung
+        // HALs accept the advertised profile but fail the device after receiving
+        // optional processing controls that are valid for ordinary sessions.
+        builder.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
+        builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
+        builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO);
+        int fps = Math.max(120, highSpeedFrameRate);
+        builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new Range<>(fps, fps));
+        try {
+            CameraCharacteristics characteristics = cameraManager.getCameraCharacteristics(activeCameraId);
+            if (sweepManual && sweepExposureTimeNs != null && sweepIso != null) {
+                Range<Long> exposureRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+                Range<Integer> isoRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+                long exposure = exposureRange == null ? sweepExposureTimeNs : clamp(sweepExposureTimeNs, exposureRange.getLower(), exposureRange.getUpper());
+                int iso = isoRange == null ? sweepIso : (int) clamp(sweepIso, isoRange.getLower(), isoRange.getUpper());
+                builder.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_OFF);
+                builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF);
+                builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure);
+                builder.set(CaptureRequest.SENSOR_SENSITIVITY, iso);
+                builder.set(CaptureRequest.SENSOR_FRAME_DURATION, Math.max(exposure, 1_000_000_000L / fps));
+            }
+            int[] videoStabilizationModes = characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES);
+            if (contains(videoStabilizationModes, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)) {
+                builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF);
+            }
+            int[] opticalStabilizationModes = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION);
+            if (contains(opticalStabilizationModes, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)) {
+                builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF);
+            }
+            int[] afModes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
+            if(sweepFocusDistance!=null&&contains(afModes,CaptureRequest.CONTROL_AF_MODE_OFF)){
+                Float maximum=characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
+                builder.set(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_OFF);
+                builder.set(CaptureRequest.LENS_FOCUS_DISTANCE,maximum==null?sweepFocusDistance:Math.min(maximum,sweepFocusDistance));
+            } else if (contains(afModes, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)) {
+                builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
+            }
+            // AE bias is the portable public Camera2 control available for
+            // trading brightness for shutter speed in constrained high-speed.
+            Range<Integer> compensationRange = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
+            if (!sweepManual && compensationRange != null) {
+                int requested = sweepAeCompensation == null ? compensationRange.getLower() : sweepAeCompensation;
+                builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION,
+                        (int) clamp(requested, compensationRange.getLower(), compensationRange.getUpper()));
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private JSONObject captureSettings(TotalCaptureResult result) {
+        JSONObject settings = new JSONObject();
+        put(settings, "profile", activeProfileName());
+        put(settings, "sessionType", calibrationStillSessionActive ? "jpeg-still-only" : highSpeedRecordingActive ? "constrained-high-speed" : recording ? "recording" : "preview");
+        try {
+            CameraCharacteristics characteristics = cameraManager.getCameraCharacteristics(activeCameraId);
+            put(settings, "sensorOrientationDeg", characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION));
+            Rect activeArray = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+            put(settings, "activeArray", activeArray == null ? null : new JSONArray(Arrays.asList(activeArray.left, activeArray.top, activeArray.right, activeArray.bottom)));
+        } catch (CameraAccessException error) {
+            put(settings, "sensorOrientationDeg", null);
+            put(settings, "activeArray", null);
+        }
+        put(settings, "cameraId", activeCameraId);
+        put(settings, "physicalCameraId", Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID) : null);
+        put(settings, "focalLengthMm", result.get(CaptureResult.LENS_FOCAL_LENGTH));
+        put(settings, "focusDistanceDiopters", result.get(CaptureResult.LENS_FOCUS_DISTANCE));
+        put(settings, "exposureTimeNs", result.get(CaptureResult.SENSOR_EXPOSURE_TIME));
+        put(settings, "iso", result.get(CaptureResult.SENSOR_SENSITIVITY));
+        put(settings, "frameDurationNs", result.get(CaptureResult.SENSOR_FRAME_DURATION));
+        put(settings, "videoStabilizationMode", result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE));
+        put(settings, "opticalStabilizationMode", result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE));
+        put(settings, "distortionCorrectionMode", Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? result.get(CaptureResult.DISTORTION_CORRECTION_MODE) : null);
+        put(settings, "rotateAndCrop", Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? result.get(CaptureResult.SCALER_ROTATE_AND_CROP) : null);
+        put(settings, "zoomRatio", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? result.get(CaptureResult.CONTROL_ZOOM_RATIO) : null);
+        put(settings, "afMode", result.get(CaptureResult.CONTROL_AF_MODE));
+        put(settings, "controlMode", result.get(CaptureResult.CONTROL_MODE));
+        put(settings, "aeMode", result.get(CaptureResult.CONTROL_AE_MODE));
+        put(settings, "aeCompensation", result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION));
+        put(settings, "awbMode", result.get(CaptureResult.CONTROL_AWB_MODE));
+        put(settings, "aeLock", result.get(CaptureResult.CONTROL_AE_LOCK));
+        put(settings, "awbLock", result.get(CaptureResult.CONTROL_AWB_LOCK));
+        RggbChannelVector gains = result.get(CaptureResult.COLOR_CORRECTION_GAINS);
+        put(settings, "colorCorrectionGains", gains == null ? null : new JSONArray(Arrays.asList(gains.getRed(), gains.getGreenEven(), gains.getGreenOdd(), gains.getBlue())));
+        ColorSpaceTransform transform = result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM);
+        if (transform != null) {
+            android.util.Rational[] elements = new android.util.Rational[9];
+            transform.copyElements(elements, 0);
+            JSONArray matrix = new JSONArray();
+            for (android.util.Rational element : elements) matrix.put(new JSONArray(Arrays.asList(element.getNumerator(), element.getDenominator())));
+            put(settings, "colorCorrectionTransform", matrix);
+        } else put(settings, "colorCorrectionTransform", null);
+        put(settings, "edgeMode", result.get(CaptureResult.EDGE_MODE));
+        put(settings, "noiseReductionMode", result.get(CaptureResult.NOISE_REDUCTION_MODE));
+        Range<Integer> fps = result.get(CaptureResult.CONTROL_AE_TARGET_FPS_RANGE);
+        put(settings, "fpsRange", fps == null ? null : new JSONArray(Arrays.asList(fps.getLower(), fps.getUpper())));
+        Rect crop = result.get(CaptureResult.SCALER_CROP_REGION);
+        put(settings, "cropRegion", crop == null ? null : new JSONArray(Arrays.asList(crop.left, crop.top, crop.right, crop.bottom)));
+        float[] intrinsic=result.get(CaptureResult.LENS_INTRINSIC_CALIBRATION);
+        if(intrinsic!=null){JSONArray values=new JSONArray();for(float value:intrinsic)values.put(Float.valueOf(value));put(settings,"intrinsicCalibration",values);}
+        if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.P){float[] distortion=result.get(CaptureResult.LENS_DISTORTION);if(distortion!=null){JSONArray values=new JSONArray();for(float value:distortion)values.put(Float.valueOf(value));put(settings,"distortion",values);}}
+        put(settings, "previewSize", previewSize == null ? null : sizeJson(previewSize));
+        Size appliedRecordingSize = highSpeedRecordingActive ? highSpeedRecordingSize : recordingSize;
+        put(settings, "recordingSize", appliedRecordingSize == null ? null : sizeJson(appliedRecordingSize));
+        put(settings, "highSpeedRecording", highSpeedRecordingActive);
+        put(settings, "stillSize", stillSize == null ? null : sizeJson(stillSize));
+        put(settings, "analysisSize", analysisSize == null ? null : sizeJson(analysisSize));
+        put(settings, "trackingExposureTimeNsRequested", trackingProfileActive ? trackingExposureTimeNs : null);
+        put(settings, "sweepConfiguration", sweepProfileActive ? sweepConfigurationJson() : null);
+        String cropSignature = crop == null ? "none" : crop.left + "," + crop.top + "," + crop.right + "," + crop.bottom;
+        String physicalId = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID) : null;
+        String signature = activeCameraId + "|" + (physicalId == null ? "" : physicalId) + "|" + result.get(CaptureResult.LENS_FOCAL_LENGTH)
+                + "|focus=" + result.get(CaptureResult.LENS_FOCUS_DISTANCE)
+                + "|session=" + (calibrationStillSessionActive ? "jpeg-still-only" : highSpeedRecordingActive ? "constrained-high-speed" : recording ? "recording" : "preview")
+                + "|" + cropSignature + "|" + result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE)
+                + "|" + result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)
+                + "|" + (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? result.get(CaptureResult.DISTORTION_CORRECTION_MODE) : "")
+                + "|" + (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? result.get(CaptureResult.SCALER_ROTATE_AND_CROP) : "")
+                + "|" + (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? result.get(CaptureResult.CONTROL_ZOOM_RATIO) : "")
+                + "|" + sizeText(appliedRecordingSize) + "|" + sizeText(stillSize);
+        put(settings, "configurationSignature", signature);
+        return settings;
     }
 
     private void failCameraStart(String requestId, String message) {
@@ -565,14 +1463,45 @@ final class NativeCameraManager {
     }
 
     private void closeSession() { if (session != null) { try { session.close(); } catch (Exception ignored) {} session = null; } previewSurface = null; }
+    private boolean disableAnalysisReader() {
+        if (analysisReader == null) return false;
+        try { analysisReader.close(); } catch (Exception ignored) {}
+        analysisReader = null;
+        analysisSize = null;
+        return true;
+    }
+    private boolean disableFullResolutionStill() {
+        if (stillReader == null) return false;
+        try { stillReader.close(); } catch (Exception ignored) {}
+        stillReader = null;
+        stillSize = null;
+        return true;
+    }
     private void closeCamera(boolean hide) {
+        if (!pendingStillRequestId.isEmpty() && stillCapturePairer.pendingCount() > 0) failPendingStill(pendingStillRequestId, "Camera closed before the still image and capture result were paired.");
+        stillCapturePairer.clear();
         pendingPreviewRequestId = "";
+        pendingProfileRequestId = "";
+        pendingStillRequestId = "";
+        pendingStillCaptureId = "";
+        pendingStillOptions = null;
+        pendingStillStrict = false;
+        pendingStillWriting = false;
+        calibrationProfileActive = false;
+        trackingProfileActive = false;
+        lastFocusDistance = null;
+        lastExposureTimeNs = null;
+        lastIso = null;
+        lastAppliedSettings = null;
         closeSession();
         if (camera != null) {
             camera.close();
             camera = null;
         }
         releaseRecorder();
+        stopPcmAudio();
+        if (stillReader != null) { try { stillReader.close(); } catch (Exception ignored) {} stillReader = null; }
+        disableAnalysisReader();
         recording = false;
         if (hide) activity.runOnUiThread(preview::hideAndClear);
     }
@@ -586,6 +1515,7 @@ final class NativeCameraManager {
             if (cameraRequested || recording) onHostPauseNow();
             else closeCamera(true);
             if (thread != null) thread.quitSafely();
+            stillIoExecutor.shutdown();
         });
     }
     private void startThread() { cameraThread = new HandlerThread("RobotStudioCamera2"); cameraThread.start(); cameraHandler = new Handler(cameraThread.getLooper()); }
@@ -610,7 +1540,35 @@ final class NativeCameraManager {
     private boolean hasPermissions(boolean audio) { if (activity.checkSelfPermission(Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) return false; return !audio || activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED; }
     private String[] requiredPermissions(boolean audio) { return audio ? new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO} : new String[]{Manifest.permission.CAMERA}; }
     private static boolean contains(int[] values, int expected) { if (values != null) for (int value : values) if (value == expected) return true; return false; }
+    private static long clamp(long value, long minimum, long maximum) { return Math.max(minimum, Math.min(maximum, value)); }
+    private boolean isActiveRecordingFile(File file) {
+        return recording && file != null && (file.equals(recordingFile) || file.equals(pcmAudioFile) || file.equals(pcmMetadataFile));
+    }
     private static Size chooseSize(Size[] sizes, int preferredWidth, int preferredHeight) { if (sizes == null || sizes.length == 0) return new Size(1280, 720); return Arrays.stream(sizes).filter(size -> size.getWidth() <= preferredWidth && size.getHeight() <= preferredHeight).min(Comparator.comparingLong(size -> Math.abs((long) size.getWidth() * preferredHeight - (long) size.getHeight() * preferredWidth) + Math.abs((long) size.getWidth() * size.getHeight() - (long) preferredWidth * preferredHeight))).orElse(sizes[0]); }
+    private static Size chooseLargestSafeJpegSize(Size[] sizes, long availableStorageBytes, long maxHeapBytes) {
+        if (sizes == null || sizes.length == 0) return null;
+        long memoryBudget = Math.max(32L * 1024 * 1024, maxHeapBytes / 3);
+        long diskBudget = Math.max(0L, availableStorageBytes - 128L * 1024 * 1024);
+        Size best = null;
+        for (Size size : sizes) {
+            long pixels = (long) size.getWidth() * size.getHeight();
+            // Budget two compressed JPEG buffers at a conservative 0.4 bytes/pixel,
+            // plus nine originals at 0.5 bytes/pixel; retain 128 MiB free storage.
+            if (pixels * 0.8 > memoryBudget || pixels * 4.5 > diskBudget) continue;
+            if (best == null || pixels > (long) best.getWidth() * best.getHeight()) best = size;
+        }
+        return best;
+    }
+    private int jpegOrientation(int sensorOrientation, Integer facing) {
+        int rotation = activity.getWindowManager().getDefaultDisplay().getRotation();
+        int deviceDegrees = rotation == Surface.ROTATION_90 ? 90 : rotation == Surface.ROTATION_180 ? 180 : rotation == Surface.ROTATION_270 ? 270 : 0;
+        return facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT
+                ? (sensorOrientation + deviceDegrees) % 360
+                : (sensorOrientation - deviceDegrees + 360) % 360;
+    }
+    private static JSONObject sizeJson(Size size) { JSONObject value = new JSONObject(); put(value, "width", size.getWidth()); put(value, "height", size.getHeight()); return value; }
+    private static String sizeText(Size size) { return size == null ? "none" : size.getWidth() + "x" + size.getHeight(); }
+    private String activeProfileName() { return sweepProfileActive ? "camera-settings-sweep" : calibrationProfileActive ? "calibration-locked" : trackingProfileActive ? "tracking-locked" : "shot-analysis"; }
     private static String safeName(String value) { return (value == null ? "capture" : value).replaceAll("[^A-Za-z0-9._-]", "_"); }
     private void emit(JSONObject detail) { String script = "window.__nativeCameraEvent&&window.__nativeCameraEvent(" + JSONObject.quote(detail.toString()) + ")"; activity.runOnUiThread(() -> webView.evaluateJavascript(script, null)); }
     private static JSONObject event(String type, String requestId) { JSONObject object = new JSONObject(); put(object, "type", type); put(object, "requestId", requestId); return object; }

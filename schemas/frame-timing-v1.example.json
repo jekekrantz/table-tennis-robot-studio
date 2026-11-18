@@ -1,0 +1,25 @@
+{
+  "schema": "table-tennis-robot-studio/frame-timing/v1",
+  "source": "sample.mp4",
+  "stream": {
+    "codec": "h264",
+    "width": 1280,
+    "height": 720,
+    "pixelFormat": "yuv420p",
+    "pixelRange": "limited",
+    "colorSpace": "bt709",
+    "transfer": "bt709",
+    "primaries": "bt709",
+    "sampleAspectRatio": "1:1",
+    "timeBase": "1/90000",
+    "rotationDeg": 0,
+    "displayWidth": 1280,
+    "displayHeight": 720,
+    "orientationTransform": "rotate-0-clockwise"
+  },
+  "frames": [
+    {"encoded_index": 0, "pts_ns": 2000000000, "duration_ns": 33333333, "sensor_timestamp_ns": null, "exposure_ns": null, "rolling_skew_ns": null, "timestamp_base": "container_pts", "matching_confidence": 0.0, "interpolation": false, "timing_sigma_ns": null},
+    {"encoded_index": 1, "pts_ns": 2033333333, "duration_ns": 33333333, "sensor_timestamp_ns": null, "exposure_ns": null, "rolling_skew_ns": null, "timestamp_base": "container_pts", "matching_confidence": 0.0, "interpolation": false, "timing_sigma_ns": null}
+  ],
+  "summary": {"frameCount": 2, "ptsCount": 2, "firstPtsNs": 2000000000, "lastPtsNs": 2033333333, "nonIncreasingIntervals": 0, "missingPts": 0, "intervalCount": 1, "medianPositiveIntervalNs": 33333333, "positiveIntervalMinNs": 33333333, "positiveIntervalMaxNs": 33333333, "estimatedFps": 30.0000003, "ptsAreContainerTimes": true, "sensorMatching": "unavailable"}
+}

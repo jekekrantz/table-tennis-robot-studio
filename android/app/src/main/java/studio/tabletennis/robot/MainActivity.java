@@ -129,7 +129,7 @@ public final class MainActivity extends Activity {
         nativeCaptureMetadata = new NativeCaptureMetadataManager(this);
         nativeCamera = new NativeCameraManager(this, nativeCameraPreview, webView);
         nativeExport = new NativeExportManager(this, nativeCamera);
-        webView.addJavascriptInterface(new NativeAppBridge(this, nativeBluetooth, nativeCaptureMetadata, nativeCamera, nativeExport), "NativeApp");
+        webView.addJavascriptInterface(new NativeAppBridge(this, nativeBluetooth, nativeCaptureMetadata, nativeCamera, nativeExport, webView), "NativeApp");
         webView.setWebViewClient(new LocalOnlyWebViewClient(assetLoader));
         webView.setWebChromeClient(new LocalWebChromeClient());
         webView.loadUrl(START_URL);

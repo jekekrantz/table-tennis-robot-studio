@@ -36,6 +36,7 @@
   const ShotVariation = globalThis.ShotVariation;
   const TableBounce = globalThis.TableBounce;
   const AdaptiveTiming = globalThis.AdaptiveTiming;
+  const CameraExtrinsicCalibration = globalThis.CameraExtrinsicCalibration;
   const DeveloperShotAnalysis = globalThis.DeveloperShotAnalysis;
   const els = {
     playBtn: $("playBtn"),
@@ -324,10 +325,18 @@
     shotAnalysisRecordBtn: $("shotAnalysisRecordBtn"),
     shotAnalysisSnapshotBtn: $("shotAnalysisSnapshotBtn"),
     shotAnalysisBackgroundBtn: $("shotAnalysisBackgroundBtn"),
+    shotAnalysisAutoCalibrateBtn: $("shotAnalysisAutoCalibrateBtn"),
     shotAnalysisMarkTableBtn: $("shotAnalysisMarkTableBtn"),
     shotAnalysisResetTableBtn: $("shotAnalysisResetTableBtn"),
     shotAnalysisCameraSide: $("shotAnalysisCameraSide"),
     shotAnalysisLandmarkPrompt: $("shotAnalysisLandmarkPrompt"),
+    shotCalibrationProgress: $("shotCalibrationProgress"),
+    shotCalibrationProgressTitle: $("shotCalibrationProgressTitle"),
+    shotCalibrationProgressValue: $("shotCalibrationProgressValue"),
+    shotCalibrationProgressBar: $("shotCalibrationProgressBar"),
+    shotCalibrationProgressDetail: $("shotCalibrationProgressDetail"),
+    shotCalibrationResult: $("shotCalibrationResult"),
+    shotAnalysisShowProjectionInput: $("shotAnalysisShowProjectionInput"),
     shotAnalysisCaptureBadge: $("shotAnalysisCaptureBadge"),
     shotAnalysisRetentionSummary: $("shotAnalysisRetentionSummary"),
     shotAnalysisEventSummary: $("shotAnalysisEventSummary"),
@@ -342,6 +351,10 @@
     shotDatasetBadge: $("shotDatasetBadge"),
     shotDatasetDownloadBtn: $("shotDatasetDownloadBtn"),
     shotAnalysisDataset: $("shotAnalysisDataset"),
+    shotSinglePreset: $("shotSinglePreset"),
+    shotTrackingExposure: $("shotTrackingExposure"),
+    shotSingleCaptureBtn: $("shotSingleCaptureBtn"),
+    shotSingleStatus: $("shotSingleStatus"),
     playerModelSelect: $("playerModelSelect"),
     playerModelName: $("playerModelName"),
     playerTimingSpeed: $("playerTimingSpeed"),
@@ -431,7 +444,9 @@
   let shotAnalysisNativeFrameRate = 30;
   let shotAnalysisNativeAudioEnabled = false;
   let shotAnalysisNativeCameraInfo = null;
+  let shotAnalysisNativeAppliedSettings = null;
   let nativeCameraRequestCounter = 0;
+  let activeNativeCalibrationRequestId = "";
   const nativeCameraRequests = new Map();
   let nativeCameraViewportFrameId = null;
   let nativeCameraViewportSignature = "";
@@ -445,6 +460,7 @@
   let shotAnalysisImages = [];
   let shotAnalysisWorkingLandmarks = [];
   let shotAnalysisMarking = false;
+  let shotAnalysisCalibrationRunning = false;
   let shotAnalysisFrameCallbackId = null;
   let shotAnalysisRecoveryPromise = null;
   let shotAnalysisCameraStartPromise = null;
@@ -460,6 +476,9 @@
   let shotDatasetRequestedFinishReason = "";
   let shotAnalysisVideoDevices = [];
   let shotDatasetTransient = null;
+  let shotDatasetAutomationConfig = null;
+  let shotSingleCaptureRunning = false;
+  let shotAnalysisActiveCaptureId = "";
 
   const Protocol = globalThis.PongbotProtocol;
   const NOVA_LIMITS = Protocol?.FIRMWARE_LIMITS;
@@ -484,6 +503,7 @@
       shotAnalysisNativeCameraActive = false;
       shotAnalysisNativeRecording = false;
       shotAnalysisNativeAudioEnabled = false;
+      shotAnalysisNativeAppliedSettings = null;
       if (interruptedRecording) stopNativeMotionCapture();
       setNativeCameraUiActive(false);
       if (detail.url) {
@@ -501,6 +521,10 @@
           await stopPlayback();
           await shotDatasetFinalizeAction?.(shotDatasetRequestedFinishReason);
         })();
+      }
+      if (shotSingleCaptureRunning) {
+        shotSingleCaptureRunning = false;
+        if (els.shotSingleStatus) els.shotSingleStatus.textContent = "Single-ball capture was interrupted by Android; any finalized media remains available.";
       }
       renderShotAnalysisControls();
     }
@@ -619,23 +643,11 @@
     ];
   }
   function dragCoefficientModel() {
-    return [
-      { speed: 2.5, spinRatio: [0, .3, .7, .95, 1.5, 2.0], cd: [.55, .55, .55, .55, .55, .55] },
-      { speed: 7.5, spinRatio: [0, .4, .75, 1.1, 1.3, 2.0], cd: [.49, .49, .55, .48, .53, .53] },
-      { speed: 12.5, spinRatio: [0, .4, .62, .95, 1.3, 2.0], cd: [.47, .47, .53, .41, .48, .48] },
-      { speed: 17.5, spinRatio: [0, .4, .5, .84, 1.2, 2.0], cd: [.47, .47, .51, .37, .45, .45] },
-    ];
+    return BallTrajectoryModel.dragCoefficientModel();
   }
 
   function magnusCoefficientModel() {
-    return [
-      { speed: 2.0, m: 0, s: .08, omegaBreak: 150, a: -1.852e-7, b: -1.296e-4, c: .0983 },
-      { speed: 3.5, m: -1.1e-3, s: .31, omegaBreak: 200, a: -1.667e-7, b: -3.333e-5, c: .1 },
-      { speed: 7.5, m: -8.0e-4, s: .37, omegaBreak: 350, a: -2.0e-7, b: 1.7e-4, c: .0587 },
-      { speed: 10.5, m: -6.58e-4, s: .375, omegaBreak: 440, a: -2.604e-7, b: 3.646e-4, c: -.0225 },
-      { speed: 13.5, m: -5.6e-4, s: .383, omegaBreak: 550, a: -3.571e-7, b: 5.357e-4, c: -.0893 },
-      { speed: 17.0, m: -4.48e-4, s: .371, omegaBreak: 650, a: -1.0e-7, b: 2.3e-4, c: -.0375 },
-    ];
+    return BallTrajectoryModel.magnusCoefficientModel();
   }
 
   function defaultPhysicsCalibration() {
@@ -742,7 +754,7 @@
       robotPoseReference: "base_back",
       robotPose: { x: 0, y: 0, z: 0, yawDeg: 0, pitchDeg: 0, rollDeg: 0, placement: "table" },
       startNodeId: null,
-      settings: { repetitions: 3, delayBetweenSets: 0, firstShotTiming: { mode: "adaptive", speedPct: 100 } },
+      settings: { repetitions: 3, delayBetweenSets: 0 },
       nodes: [],
       edges: [],
     };
@@ -1121,13 +1133,20 @@
     return serve;
   }
 
-  function buildDatasetProtocolDrill(repetitions, intervalSeconds) {
+  function buildDatasetProtocolDrill(repetitions, intervalSeconds, requestedConditions = DATASET_SHOT_CONDITIONS) {
     const count = Math.round(clamp(repetitions, 1, 20, 10));
     const interval = Math.round(clamp(intervalSeconds, .7, 2, 1.25) * 100) / 100;
-    const schedule = DeveloperShotAnalysis.balancedDatasetSchedule(DATASET_SHOT_CONDITIONS.map(item => item.id), count);
-    const conditionMap = new Map(DATASET_SHOT_CONDITIONS.map(item => [item.id, item]));
+    const conditions = Array.isArray(requestedConditions) && requestedConditions.length
+      ? requestedConditions.map((item, index) => ({
+        id:String(item.id || `condition-${index + 1}`),
+        presetKey:String(item.presetKey || ""),
+      })).filter(item => DEFAULT_SHOT_PRESETS[item.presetKey])
+      : DATASET_SHOT_CONDITIONS;
+    if (!conditions.length) throw new Error("Dataset automation did not specify any valid shot conditions.");
+    const schedule = DeveloperShotAnalysis.balancedDatasetSchedule(conditions.map(item => item.id), count);
+    const conditionMap = new Map(conditions.map(item => [item.id, item]));
     const drill = defaultDrill("Developer dataset · balanced trajectories");
-    drill.description = `${schedule.length}-ball deterministic capture protocol · ${DATASET_SHOT_CONDITIONS.length} conditions × ${count} repetitions · ${interval.toFixed(2)} s interval.`;
+    drill.description = `${schedule.length}-ball deterministic capture protocol · ${conditions.length} conditions × ${count} repetitions · ${interval.toFixed(2)} s interval.`;
     drill.tags = [DATASET_PROTOCOL_TAG, "dataset", "shot-analysis"];
     drill.settings = { repetitions:1, delayBetweenSets:interval };
     const manifestSchedule = schedule.map((sample, index) => {
@@ -1165,7 +1184,7 @@
       manifest:{
         protocol:"table-tennis-robot-studio/balanced-trajectory-dataset",
         version:DATASET_PROTOCOL_VERSION,
-        conditionCount:DATASET_SHOT_CONDITIONS.length,
+        conditionCount:conditions.length,
         repetitionsPerCondition:count,
         sampleCount:manifestSchedule.length,
         intervalSeconds:interval,
@@ -1836,7 +1855,6 @@
       ];
     for (const drill of drills) {
       drill.settings.delayBetweenSets = 0;
-      drill.settings.firstShotTiming = adaptiveTimingSpec(100);
       for (const edge of drill.edges) {
         edge.timingMode = "adaptive";
         edge.autoSpeedPct = 100;
@@ -1916,7 +1934,6 @@
         || (/^Serve(?: receive)?:/.test(drill.name) ? "builtin-serve-receive" : "builtin-random");
       drill.builtIn = true;
       drill.settings.delayBetweenSets = 0;
-      drill.settings.firstShotTiming = adaptiveTimingSpec(100);
       for (const edge of drill.edges) {
         edge.timingMode = "adaptive";
         edge.autoSpeedPct = 100;
@@ -2119,7 +2136,7 @@
         }
         if (nodes.length === spec.balls.length) {
           const edges = nodes.slice(0,-1).map((node,index)=>({id:makeId("edge"),source:node.id,sourceSlot:"next",target:nodes[index+1].id,weight:1,delaySeconds:0,timingMode:"adaptive",autoSpeedPct:clamp(spec.adaptiveSpeedPct,50,200,100)}));
-          resolvedStages.push({ title:spec.name||phase.title, goal:phase.goal, focus:phase.focus, target:phase.target, phaseTitle:phase.title, phaseNumber:phaseIndex+1, drillNumber:drillIndex+1, drillsInPhase:phase.drills.length, drill:{name:String(spec.name||phase.title),description:String(spec.description||phase.goal||""),tags:["ai-created","skill"],robotPoseReference:"base_back",robotPose:{x:0,y:0,z:0,yawDeg:0,pitchDeg:0,rollDeg:0,placement:"table"},startNodeId:nodes[0].id,settings:{repetitions:Math.max(1,Math.min(99,Math.round(finite(spec.repetitions,3)))),delayBetweenSets:0,firstShotTiming:{mode:"adaptive",speedPct:clamp(spec.adaptiveSpeedPct,50,200,100)}},nodes,edges} });
+          resolvedStages.push({ title:spec.name||phase.title, goal:phase.goal, focus:phase.focus, target:phase.target, phaseTitle:phase.title, phaseNumber:phaseIndex+1, drillNumber:drillIndex+1, drillsInPhase:phase.drills.length, drill:{name:String(spec.name||phase.title),description:String(spec.description||phase.goal||""),tags:["ai-created","skill"],robotPoseReference:"base_back",robotPose:{x:0,y:0,z:0,yawDeg:0,pitchDeg:0,rollDeg:0,placement:"table"},startNodeId:nodes[0].id,settings:{repetitions:Math.max(1,Math.min(99,Math.round(finite(spec.repetitions,3)))),delayBetweenSets:0},nodes,edges} });
         }
       }
     }
@@ -2165,7 +2182,7 @@
 
   function materializeIntuitiveDrillPlan(plan, currentDrill = null) {
     const ballNodes = plan.nodes.filter(node => isBallNodeType(node.type));
-    const synthetic = { format:"table-tennis-robot-studio/skill", formatVersion:2, name:plan.name, description:plan.description || "", accent:"#55c98c", stages:[{ title:plan.name, goal:plan.description || "Playable drill", focus:"Follow the drill pattern.", target:"Complete the requested repetitions.", drills:[{ name:plan.name, description:plan.description || "", repetitions:plan.settings?.repetitions ?? 3, adaptiveSpeedPct:plan.settings?.firstShotTiming?.speedPct ?? 100, balls:ballNodes.map(node => ({ id:node.id, type:node.type, label:node.label, outcome:node.outcome })) }] }] };
+    const synthetic = { format:"table-tennis-robot-studio/skill", formatVersion:2, name:plan.name, description:plan.description || "", accent:"#55c98c", stages:[{ title:plan.name, goal:plan.description || "Playable drill", focus:"Follow the drill pattern.", target:"Complete the requested repetitions.", drills:[{ name:plan.name, description:plan.description || "", repetitions:plan.settings?.repetitions ?? 3, adaptiveSpeedPct:plan.edges?.find(edge => edge.timingMode === "adaptive")?.autoSpeedPct ?? 100, balls:ballNodes.map(node => ({ id:node.id, type:node.type, label:node.label, outcome:node.outcome })) }] }] };
     const requestedPose = currentDrill ? drillPose(currentDrill) : null;
     const resolved = ballNodes.length ? materializeIntuitiveSkillProposal(synthetic, requestedPose) : { valid:true, proposal:{stages:[]}, report:{valid:true,summary:"No ball outcomes needed trajectory solving.",shots:[]} };
     const resolvedBalls = new Map((resolved.proposal.stages[0]?.drill?.nodes || []).map(node => [node.id, node]));
@@ -2178,7 +2195,8 @@
     nodes.forEach((node, index) => { if (!Number.isFinite(node.x)) node.x=180+(index%4)*270;if(!Number.isFinite(node.y))node.y=220+Math.floor(index/4)*210; });
     let edges = Array.isArray(plan.edges) ? plan.edges.map((edge,index)=>({ id:String(edge.id||`edge-${index+1}`), source:String(edge.source), sourceSlot:["next","branch","A","B"].includes(edge.sourceSlot)?edge.sourceSlot:"next", target:String(edge.target), weight:clamp(edge.weight,.01,100000,1), delaySeconds:clamp(edge.delaySeconds,0,3600,0), timingMode:edge.timingMode==="manual"?"manual":"adaptive", autoSpeedPct:clamp(edge.autoSpeedPct,50,200,100) })) : [];
     if (!edges.length && nodes.every(node => isBallNode(node))) edges = nodes.slice(0,-1).map((node,index)=>({id:makeId("edge"),source:node.id,sourceSlot:"next",target:nodes[index+1].id,weight:1,delaySeconds:0,timingMode:"adaptive",autoSpeedPct:100}));
-    const drill = { id:currentDrill?.id || makeId("ai-drill"), name:String(plan.name||"AI drill").slice(0,90), description:String(plan.description||"").slice(0,600), tags:Array.isArray(plan.tags)?plan.tags.map(String).slice(0,20):[], robotPoseReference:"base_back", robotPose:currentDrill?.robotPose ? {...currentDrill.robotPose} : {x:0,y:0,z:0,yawDeg:0,pitchDeg:0,rollDeg:0,placement:"table"}, startNodeId:String(plan.startNodeId||nodes[0]?.id||""), settings:plan.settings||currentDrill?.settings||{repetitions:3,delayBetweenSets:0,firstShotTiming:{mode:"adaptive",speedPct:100}}, nodes, edges };
+    const sourceSettings = plan.settings || currentDrill?.settings || {};
+    const drill = { id:currentDrill?.id || makeId("ai-drill"), name:String(plan.name||"AI drill").slice(0,90), description:String(plan.description||"").slice(0,600), tags:Array.isArray(plan.tags)?plan.tags.map(String).slice(0,20):[], robotPoseReference:"base_back", robotPose:currentDrill?.robotPose ? {...currentDrill.robotPose} : {x:0,y:0,z:0,yawDeg:0,pitchDeg:0,rollDeg:0,placement:"table"}, startNodeId:String(plan.startNodeId||nodes[0]?.id||""), settings:{repetitions:Math.max(0,Math.min(999999,Math.round(finite(sourceSettings.repetitions,3)))),delayBetweenSets:clamp(sourceSettings.delayBetweenSets,0,3600,0)}, nodes, edges };
     const structure = validateDrill(drill);
     const failed = resolved.report.shots.filter(item => !item.feasible);
     const report = { ...resolved.report, valid:failed.length===0&&structure.valid, summary:failed.length?resolved.report.summary:structure.valid?resolved.report.summary:`All balls are feasible, but the graph has ${structure.errors.length} structural error${structure.errors.length===1?"":"s"}.`, structureErrors:[...structure.errors] };
@@ -2478,19 +2496,13 @@
           const defaults = n.type === "serve"
             ? { speedMps: 5, spinRps: -8, elevationDeg: -16, aimDeg: 0 }
             : { speedMps: 6.26, spinRps: 10, elevationDeg: 10.3, aimDeg: 0 };
-          const legacyBlankShot = n.type === "shot"
-            && /^Shot(?: \d+)?$/.test(String(n.label || "Shot"))
-            && Math.abs(finite(p.speedMps, 0) - 5.84) < 1e-9
-            && Math.abs(finite(p.spinRps, 0)) < 1e-9
-            && Math.abs(finite(p.elevationDeg, 0) - 10.3) < 1e-9
-            && Math.abs(finite(p.aimDeg, 0)) < 1e-9;
           common.params = {
-            speedMps: legacyBlankShot ? defaults.speedMps : clamp(p.speedMps, 1, 20, defaults.speedMps),
-            spinRps: legacyBlankShot ? defaults.spinRps : clamp(p.spinRps, -120, 120, defaults.spinRps),
-            elevationDeg: legacyBlankShot ? defaults.elevationDeg : clamp(p.elevationDeg, -20, 45, defaults.elevationDeg),
-            aimDeg: legacyBlankShot ? defaults.aimDeg : clamp(p.aimDeg, -60, 60, defaults.aimDeg),
+            speedMps: clamp(p.speedMps, 1, 20, defaults.speedMps),
+            spinRps: clamp(p.spinRps, -120, 120, defaults.spinRps),
+            elevationDeg: clamp(p.elevationDeg, -20, 45, defaults.elevationDeg),
+            aimDeg: clamp(p.aimDeg, -60, 60, defaults.aimDeg),
           };
-          common.variation = !legacyBlankShot && n.variation?.enabled
+          common.variation = n.variation?.enabled
             ? ShotVariation.normalizeVariation(n.variation, common.params)
             : null;
         } else if (n.type === "drill") {
@@ -2559,16 +2571,9 @@
 
     const settings = raw?.settings || {};
     const repetitions = Math.round(finite(settings.repetitions, 1));
-    const legacySetDelay = clamp(settings.delayBetweenSets, 0, 3600, 0);
-    const hasFirstShotTiming = settings.firstShotTiming?.mode === "manual" || settings.firstShotTiming?.mode === "adaptive";
     drill.settings = {
       repetitions: repetitions <= 0 ? 0 : Math.min(999999, repetitions),
-      delayBetweenSets: hasFirstShotTiming ? legacySetDelay : 0,
-      firstShotTiming: !hasFirstShotTiming
-        ? manualTimingSpec(legacySetDelay)
-        : settings.firstShotTiming.mode === "manual"
-        ? manualTimingSpec(settings.firstShotTiming.delaySeconds)
-        : adaptiveTimingSpec(settings.firstShotTiming?.speedPct),
+      delayBetweenSets: clamp(settings.delayBetweenSets, 0, 3600, 0),
     };
     drill.startNodeId = nodeIds.has(String(raw?.startNodeId)) ? String(raw.startNodeId) : (drill.nodes[0]?.id ?? null);
     return drill;
@@ -2671,7 +2676,12 @@
   function loadDeveloperSettings() {
     try {
       const raw = localStorage.getItem(DEVELOPER_SETTINGS_STORAGE_KEY);
-      return DeveloperShotAnalysis?.sanitizeSettings(raw ? JSON.parse(raw) : {});
+      const settings=DeveloperShotAnalysis?.sanitizeSettings(raw ? JSON.parse(raw) : {});
+      if(settings?.calibration?.method==='projected-model' && settings.calibration.coordinateVersion<3){
+        if(raw)localStorage.setItem(DEVELOPER_SETTINGS_STORAGE_KEY+'-before-gravity-v3',raw);
+        settings.calibration=null; // Old poses used the former mirrored camera basis.
+      }
+      return settings;
     } catch (error) {
       console.warn("Could not load developer settings", error);
       return DeveloperShotAnalysis?.sanitizeSettings({}) || { enabled:false, retainLogs:false, retainVideo:false, retainImages:false, captureAudio:true, calibration:null };
@@ -2713,8 +2723,9 @@
   function nativeCameraCommand(method, types, ...args) {
     if (typeof globalThis.NativeApp?.[method] !== "function") return Promise.reject(new Error("Native Camera2 bridge is unavailable."));
     const requestId = `camera-${Date.now()}-${++nativeCameraRequestCounter}`;
+    if (method === "captureNativeCalibrationStill") activeNativeCalibrationRequestId = requestId;
     return new Promise((resolve, reject) => {
-      const timeoutMs = method === "startNativeCamera" ? 120000 : 20000;
+      const timeoutMs = ["startNativeCamera","prepareNativeCalibrationFeatures"].includes(method) ? 120000 : 20000;
       const timer = setTimeout(() => {
         nativeCameraRequests.delete(requestId);
         try {
@@ -2751,8 +2762,17 @@
 
   function discardUnretainedNativeMedia() {
     if (typeof globalThis.NativeApp?.deleteNativeCaptureMedia !== "function") return;
-    if (!developerSettings.retainVideo && shotAnalysisNativeVideoName) {
-      try { globalThis.NativeApp.deleteNativeCaptureMedia(shotAnalysisNativeVideoName); } catch (_) {}
+    if (!developerSettings.retainVideo) {
+      const names = new Set([shotAnalysisNativeVideoName]);
+      (shotAnalysisSession?.clips || []).forEach(clip => {
+        names.add(clip?.video?.sourceName);
+        names.add(clip?.audio?.wavSourceName);
+        names.add(clip?.audio?.metadataSourceName);
+      });
+      names.forEach(name => {
+        if (!name) return;
+        try { globalThis.NativeApp.deleteNativeCaptureMedia(name); } catch (_) {}
+      });
     }
     if (!developerSettings.retainImages) {
       shotAnalysisImages.forEach(image => {
@@ -2817,6 +2837,11 @@
     if (Array.isArray(batch.layout) && batch.layout.length) target.layout = batch.layout;
     if (Array.isArray(batch.frames) && batch.frames.length) target.batches.push({ drainedAtEpochMs:Date.now(), frames:batch.frames });
     target.droppedFrames += finite(batch.droppedFrames, 0);
+    target.analysisLayout ||= [];
+    target.analysisBatches ||= [];
+    target.droppedAnalysisFrames = finite(target.droppedAnalysisFrames, 0) + finite(batch.droppedAnalysisFrames, 0);
+    if (Array.isArray(batch.analysisLayout) && batch.analysisLayout.length) target.analysisLayout = batch.analysisLayout;
+    if (Array.isArray(batch.analysisFrames) && batch.analysisFrames.length) target.analysisBatches.push({ drainedAtEpochMs:Date.now(), frames:batch.analysisFrames });
   }
 
   function appendNativeMotionBatch(batch) {
@@ -2883,6 +2908,8 @@
       horizontalFovDeg:DeveloperShotAnalysis.cameraHorizontalFovDeg(shotAnalysisNativeCameraInfo, 78),
       focalLengthsMm:safeAnalysisValue(shotAnalysisNativeCameraInfo?.focalLengthsMm || []),
       physicalSizeMm:safeAnalysisValue(shotAnalysisNativeCameraInfo?.physicalSizeMm || null),
+      configurationSignature:String(shotAnalysisNativeAppliedSettings?.configurationSignature || ""),
+      appliedSettings:safeAnalysisValue(shotAnalysisNativeAppliedSettings),
       transport:"android-camera2",
     };
     const raw = shotAnalysisStream?.getVideoTracks?.()[0]?.getSettings?.() || {};
@@ -2915,7 +2942,7 @@
     shotAnalysisSession = {
       id: `shot-analysis-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       format: "table-tennis-robot-studio/developer-shot-analysis",
-      formatVersion: 2,
+      formatVersion: 3,
       createdAt,
       performanceTimeOrigin: performance.timeOrigin,
       performanceOriginMs: performance.now(),
@@ -2954,6 +2981,7 @@
       frames: [],
       imageCount: 0,
       video: null,
+      clips: [],
     };
     shotAnalysisImages = [];
     shotAnalysisVideoBlob = null;
@@ -2963,6 +2991,7 @@
     shotAnalysisRecorderChunks = [];
     shotDatasetDelivered = 0;
     shotAnalysisExpectedShot = null;
+    shotAnalysisActiveCaptureId = "";
     analysisLog("session-start", { createdAt });
     renderShotAnalysisControls();
     return shotAnalysisSession;
@@ -2995,6 +3024,7 @@
       cameraCalibration: safeAnalysisValue(developerSettings.calibration),
       media: {
         video:safeAnalysisValue(shotAnalysisSession.video),
+        clips:safeAnalysisValue(shotAnalysisSession.clips || []),
         images:shotAnalysisImages.map(({ blob, ...metadata }) => safeAnalysisValue(metadata)),
       },
       retained: {
@@ -3070,6 +3100,7 @@
     els.developerAnalyzeShotBtn.disabled = !developerSettings.enabled;
     els.developerDatasetBtn.disabled = !developerSettings.enabled;
     if (els.shotAnalysisCameraSide) els.shotAnalysisCameraSide.value = developerSettings.cameraSide;
+    if (els.shotAnalysisShowProjectionInput) els.shotAnalysisShowProjectionInput.checked = developerSettings.showCalibrationProjection !== false;
     els.shotCameraDistanceInput.value = String(developerSettings.cameraDistanceCm);
     els.shotCameraDistanceOutput.textContent = `${developerSettings.cameraDistanceCm} cm`;
     els.shotCameraHeightInput.value = String(developerSettings.cameraHeightAboveNetCm);
@@ -3133,6 +3164,34 @@
 
   function shotAnalysisProjectedTable(content) {
     const table = library.calibration?.table || { length:2.74, width:1.525, netHeight:.1525 };
+    const fitted = DeveloperShotAnalysis.calibrationMatchesCamera(developerSettings.calibration, shotAnalysisNativeCameraId, shotAnalysisNativeAppliedSettings?.configurationSignature)
+      ? developerSettings.calibration?.pose : null;
+    if (fitted) {
+      const geometry = CameraExtrinsicCalibration.modelGeometry(fitted, {
+        width:content.width,
+        height:content.height,
+        horizontalFovDeg:DeveloperShotAnalysis.cameraHorizontalFovDeg(shotAnalysisNativeCameraInfo, 78),
+        ...(developerSettings.calibration?.cameraIntrinsics||{}),
+      }, table, developerSettings.cameraSide);
+      const offsetPoint = point => point ? { x:content.x+point.x, y:content.y+point.y } : null;
+      const offsetLine = line => line?.map(offsetPoint);
+      return {
+        corners:geometry.corners.map(offsetPoint),
+        netTop:offsetLine(geometry.netTop),
+        netUpper:offsetLine(geometry.netUpper),
+        netLower:offsetLine(geometry.netLower),
+        netPosts:geometry.netPosts.map(offsetLine),
+        centre:offsetLine(geometry.centre),
+        innerEdges:geometry.innerEdges.map(feature => offsetLine(feature.edge)),
+        camera:{
+          distanceCm:Math.round(geometry.pose.distanceM*100),
+          heightCm:Math.round((geometry.pose.heightAboveTableM-table.netHeight)*100),
+          pitchDeg:Number(geometry.pose.downDeg.toFixed(1)),
+        },
+        fitted:true,
+        netStringThicknessMm:geometry.pose.netStringThicknessM*1000,
+      };
+    }
     const distanceM = developerSettings.cameraDistanceCm / 100;
     const tableSurface = library.calibration.tableHeight;
     const cameraHeight = tableSurface + table.netHeight + developerSettings.cameraHeightAboveNetCm / 100;
@@ -3188,14 +3247,34 @@
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, width, height);
     const content = shotAnalysisVideoContentRect();
-    const savedCalibration = DeveloperShotAnalysis.calibrationMatchesCamera(developerSettings.calibration, shotAnalysisNativeCameraId)
+    if (document.body.dataset.visualFixture === "shot-calibration") {
+      const background = context.createLinearGradient(0, content.y, 0, content.y + content.height);
+      background.addColorStop(0, "#263341");
+      background.addColorStop(.58, "#151d25");
+      background.addColorStop(1, "#0c1117");
+      context.fillStyle = background;
+      context.fillRect(content.x, content.y, content.width, content.height);
+      const fixtureProjection = shotAnalysisProjectedTable(content);
+      if (fixtureProjection.corners.every(Boolean)) {
+        context.fillStyle = "#174c4d";
+        context.beginPath();
+        fixtureProjection.corners.forEach((point, index) => index ? context.lineTo(point.x, point.y) : context.moveTo(point.x, point.y));
+        context.closePath();
+        context.fill();
+      }
+    }
+    const savedCalibration = DeveloperShotAnalysis.calibrationMatchesCamera(developerSettings.calibration, shotAnalysisNativeCameraId, shotAnalysisNativeAppliedSettings?.configurationSignature)
       ? developerSettings.calibration : null;
+    if (savedCalibration?.pose && developerSettings.showCalibrationProjection === false && !shotAnalysisMarking) {
+      syncNativeCameraOverlay();
+      return;
+    }
     const points = shotAnalysisMarking ? shotAnalysisWorkingLandmarks : (savedCalibration?.landmarks || []);
     const screenPoints = points.map(point => ({ x:content.x + point.x * content.width, y:content.y + point.y * content.height }));
     context.lineWidth = 2;
     context.strokeStyle = "rgba(198,168,255,.95)";
     context.fillStyle = "rgba(30,20,48,.45)";
-    if (!screenPoints.length) {
+    if (!screenPoints.length || (savedCalibration?.pose && developerSettings.showCalibrationProjection !== false && !shotAnalysisMarking)) {
       const projected = shotAnalysisProjectedTable(content);
       const guide = projected.corners;
       if (guide.some(point => !point)) {
@@ -3216,6 +3295,17 @@
       guide.forEach((point, index) => index ? context.lineTo(point.x, point.y) : context.moveTo(point.x, point.y));
       context.closePath();
       context.stroke();
+      if (projected.innerEdges?.length) {
+        context.strokeStyle = "rgba(255,255,255,.68)";
+        context.lineWidth = 1;
+        context.beginPath();
+        projected.innerEdges.forEach(line => {
+          if (!line?.[0] || !line?.[1]) return;
+          context.moveTo(line[0].x,line[0].y);
+          context.lineTo(line[1].x,line[1].y);
+        });
+        context.stroke();
+      }
       context.setLineDash([]);
       context.strokeStyle = "rgba(88,214,178,.95)";
       context.lineWidth = Math.max(1, projectedWidth * .003 / tableWidth);
@@ -3229,12 +3319,23 @@
       context.moveTo(projected.centre[0].x, projected.centre[0].y);
       context.lineTo(projected.centre[1].x, projected.centre[1].y);
       context.stroke();
-      context.font = "700 12px system-ui";
+      if (projected.netUpper?.[0] && projected.netLower?.[0]) {
+        context.fillStyle = "rgba(255,255,255,.16)";
+        context.strokeStyle = "rgba(255,255,255,.85)";
+        context.lineWidth = 1;
+        context.beginPath();
+        context.moveTo(projected.netUpper[0].x,projected.netUpper[0].y);
+        context.lineTo(projected.netUpper[1].x,projected.netUpper[1].y);
+        context.lineTo(projected.netLower[1].x,projected.netLower[1].y);
+        context.lineTo(projected.netLower[0].x,projected.netLower[0].y);
+        context.closePath(); context.fill(); context.stroke();
+      }
+      context.font = `${width < 360 ? "700 9px" : "700 11px"} system-ui`;
       context.textAlign = "center";
       context.fillStyle = "rgba(229,215,250,.92)";
-      context.fillText("PROJECTED TABLE · NET + CENTRE LINE", content.x + content.width / 2, content.y + 20);
-      context.font = "600 11px system-ui";
-      context.fillText(`${projected.camera.distanceCm} cm side distance · net + ${projected.camera.heightCm} cm · ${projected.camera.pitchDeg}° pitch`, content.x + content.width / 2, content.y + 38);
+      context.fillText(projected.fitted ? "FITTED TABLE · EDGES + NET STRING" : "PROJECTED TABLE · NET + CENTRE LINE", width / 2, Math.max(16, content.y + 20));
+      context.font = `${width < 360 ? "600 8px" : "600 10px"} system-ui`;
+      context.fillText(`${projected.camera.distanceCm} cm side · net + ${projected.camera.heightCm} cm · ${projected.camera.pitchDeg}°${projected.fitted ? ` · ${fmt(projected.netStringThicknessMm,1)} mm string` : ""}`, width / 2, Math.max(31, content.y + 38));
       syncNativeCameraOverlay();
       return;
     }
@@ -3280,6 +3381,10 @@
         : "All six landmarks marked.";
     }
     const count = developerSettings.calibration?.landmarks?.length || 0;
+    if (developerSettings.calibration?.method === "projected-model") {
+      const quality=developerSettings.calibration.quality||{};
+      return `Auto-calibrated ${quality.confidence||"unknown"} confidence · ${fmt(quality.score*100,0)}% fit · ${fmt(developerSettings.calibration.netStringThicknessMm,1)} mm net string.`;
+    }
     return count >= 6
       ? `Six landmarks saved ${developerSettings.calibration.updatedAt ? `· ${new Date(developerSettings.calibration.updatedAt).toLocaleString()}` : ""}.`
       : count >= 4 ? "Four table corners saved; mark again to add the net-post tops." : "No table landmarks saved.";
@@ -3295,9 +3400,11 @@
     }
     const nativeFrameRecords = (session.nativeFrameMetadata?.batches || [])
       .reduce((count, batch) => count + (Array.isArray(batch.frames) ? batch.frames.length : 0), 0);
+    const analysisFrameRecords = (session.nativeFrameMetadata?.analysisBatches || [])
+      .reduce((count, batch) => count + (Array.isArray(batch.frames) ? batch.frames.length : 0), 0);
     const recordedFrameRecords = Math.max(session.frames.length, nativeFrameRecords);
     const recent = session.events.slice(-6).map(event => `${(event.monotonicMs / 1000).toFixed(3)}s  ${event.type}`).join("\n");
-    els.shotAnalysisEventSummary.textContent = `${session.events.length} events · ${recordedFrameRecords} recorded frame records · ${session.imageCount} stills\n${recent || "Waiting for events…"}`;
+    els.shotAnalysisEventSummary.textContent = `${session.events.length} events · ${recordedFrameRecords} camera records · ${analysisFrameRecords} image diagnostics · ${session.imageCount} stills\n${recent || "Waiting for events…"}`;
     els.shotAnalysisDownloadLogBtn.disabled = shotAnalysisRecordingBusy();
   }
 
@@ -3319,11 +3426,11 @@
     els.shotDatasetSummary.textContent = `${DATASET_SHOT_CONDITIONS.length} conditions × ${config.repetitions} repetitions · ${config.intervalSeconds.toFixed(2)} s fixed interval · about ${minutes ? `${minutes}m ` : ""}${remainder}s.`;
     els.shotDatasetStartBtn.textContent = shotDatasetCaptureRunning ? "Stop dataset capture" : shotDatasetCaptureStarting ? "Preparing dataset…" : `Record ${balls}-ball dataset`;
     els.shotDatasetStartBtn.classList.toggle("running", shotDatasetCaptureRunning);
-    els.shotDatasetStartBtn.disabled = shotDatasetCaptureStarting && !shotDatasetCaptureRunning;
+    els.shotDatasetStartBtn.disabled = (shotDatasetCaptureStarting && !shotDatasetCaptureRunning) || shotAnalysisCalibrationRunning;
     els.shotDatasetRepetitions.disabled = shotDatasetCaptureRunning || shotDatasetCaptureStarting;
     els.shotDatasetInterval.disabled = shotDatasetCaptureRunning || shotDatasetCaptureStarting;
-    els.shotDatasetDownloadBtn.disabled = shotAnalysisRecordingBusy() || !shotAnalysisSession || (!shotAnalysisVideoAvailable() && !shotAnalysisSession.dataset);
-    els.shotAnalysisNewSessionBtn.disabled = shotDatasetCaptureRunning || shotDatasetCaptureStarting;
+    els.shotDatasetDownloadBtn.disabled = shotAnalysisRecordingBusy() || !shotAnalysisSession || (!shotAnalysisVideoAvailable() && !(shotAnalysisSession.clips?.length) && !shotAnalysisSession.dataset);
+    els.shotAnalysisNewSessionBtn.disabled = shotDatasetCaptureRunning || shotDatasetCaptureStarting || shotSingleCaptureRunning;
     if (shotDatasetCaptureRunning && shotAnalysisSession?.dataset) {
       els.shotDatasetStatus.textContent = `${shotDatasetDelivered} / ${shotAnalysisSession.dataset.sampleCount} served-ball events captured. Keep the tripod fixed.`;
     }
@@ -3339,17 +3446,38 @@
     els.shotAnalysisPlaybackStatus.textContent = stopping ? "Waiting for Nova Ready" : robotActive ? (els.runStatus.textContent || "Drill running") : "Drill stopped";
     const cameraOn = shotAnalysisCameraOn();
     const recording = shotAnalysisRecordingActive();
+    if (els.shotTrackingExposure) els.shotTrackingExposure.value = String(developerSettings.trackingExposureUs || 1000);
+    if (els.shotSingleCaptureBtn) {
+      els.shotSingleCaptureBtn.textContent = shotSingleCaptureRunning ? "Capturing one ball…" : "Record + fire one ball";
+      els.shotSingleCaptureBtn.disabled = shotSingleCaptureRunning || shotDatasetCaptureRunning || shotDatasetCaptureStarting || shotAnalysisCalibrationRunning || recording || !cameraOn;
+      els.shotSinglePreset.disabled = shotSingleCaptureRunning;
+      els.shotTrackingExposure.disabled = shotSingleCaptureRunning || recording;
+    }
     els.shotAnalysisCameraEmpty.hidden = cameraOn;
-    els.shotAnalysisSwitchCameraBtn.disabled = !cameraOn || shotAnalysisVideoDevices.length < 2 || shotDatasetCaptureRunning || shotDatasetCaptureStarting;
+    els.shotAnalysisSwitchCameraBtn.disabled = !cameraOn || shotAnalysisVideoDevices.length < 2 || shotDatasetCaptureRunning || shotDatasetCaptureStarting || shotAnalysisCalibrationRunning;
     els.shotAnalysisSwitchCameraBtn.textContent = shotAnalysisVideoDevices.length > 1 ? `Switch camera · ${shotAnalysisVideoDevices.length}` : "Switch camera";
-    els.shotAnalysisRecordBtn.disabled = Boolean(shotAnalysisRecordingTransitionPromise) || !cameraOn || (!shotAnalysisNativeCameraActive && typeof MediaRecorder === "undefined");
+    els.shotAnalysisRecordBtn.disabled = shotSingleCaptureRunning || shotAnalysisCalibrationRunning || Boolean(shotAnalysisRecordingTransitionPromise) || !cameraOn || (!shotAnalysisNativeCameraActive && typeof MediaRecorder === "undefined");
     els.shotAnalysisRecordBtn.textContent = shotAnalysisRecordingTransitionPromise ? "Working…" : recording ? "Stop recording" : "Start recording";
     els.shotAnalysisRecordBtn.classList.toggle("recording", recording);
-    els.shotAnalysisSnapshotBtn.disabled = !cameraOn;
-    els.shotAnalysisBackgroundBtn.disabled = !cameraOn;
-    els.shotAnalysisMarkTableBtn.disabled = !cameraOn;
+    els.shotAnalysisSnapshotBtn.disabled = !cameraOn || shotAnalysisCalibrationRunning;
+    els.shotAnalysisBackgroundBtn.disabled = !cameraOn || shotAnalysisCalibrationRunning;
+    els.shotAnalysisAutoCalibrateBtn.disabled = !cameraOn || recording || shotAnalysisCalibrationRunning || shotDatasetCaptureRunning || shotDatasetCaptureStarting;
+    els.shotAnalysisAutoCalibrateBtn.textContent = shotAnalysisCalibrationRunning ? "Calibrating…" : "Auto-calibrate table + camera";
+    els.shotAnalysisMarkTableBtn.disabled = !cameraOn || shotAnalysisCalibrationRunning;
+    els.shotAnalysisResetTableBtn.disabled = shotAnalysisCalibrationRunning;
     els.shotAnalysisOverlay.classList.toggle("marking", shotAnalysisMarking);
     els.shotAnalysisLandmarkPrompt.textContent = shotAnalysisLandmarkText();
+    els.shotCalibrationProgress.hidden = !shotAnalysisCalibrationRunning;
+    const fitted=developerSettings.calibration?.method==="projected-model" ? developerSettings.calibration : null;
+    els.shotCalibrationResult.hidden = !fitted;
+    if(fitted) {
+      const pose=fitted.pose||{},quality=fitted.quality||{};
+      const captureSize=quality.captureSize?.width&&quality.captureSize?.height?`<span>${quality.captureSize.width}×${quality.captureSize.height} still</span>`:"";
+      els.shotCalibrationResult.innerHTML = `<span>${quality.confidence||"unknown"} confidence</span><span>${fmt(quality.score*100,0)}% fit</span><span>${fmt(pose.distanceM*100,0)} cm side distance</span><span>${fmt((fitted.netStringThicknessMm||4),1)} mm net string</span>${captureSize}`;
+    }
+    els.shotAnalysisShowProjectionInput.checked = developerSettings.showCalibrationProjection !== false;
+    els.shotAnalysisShowProjectionInput.disabled = !developerSettings.calibration;
+    els.shotAnalysisCameraSide.disabled = shotAnalysisCalibrationRunning;
     els.shotAnalysisCaptureBadge.textContent = recording ? "Recording" : cameraOn ? "Camera ready" : "Idle";
     els.shotAnalysisCaptureBadge.className = `status-badge ${recording ? "warning" : cameraOn ? "success" : "neutral"}`;
     const retained = [developerSettings.retainLogs && "logs", developerSettings.retainVideo && "video/audio", developerSettings.retainImages && "images"].filter(Boolean);
@@ -3423,6 +3551,7 @@
       }
       shotAnalysisNativeCameraActive = true;
       shotAnalysisNativeCameraId = String(detail.cameraId || selected);
+      shotAnalysisNativeAppliedSettings = detail.appliedSettings || null;
       const selectedCameraMetadata = shotAnalysisVideoDevices.find(device => device.deviceId === shotAnalysisNativeCameraId)?.metadata || null;
       shotAnalysisNativeCameraInfo = selectedCameraMetadata ? { ...selectedCameraMetadata, activeFocalLengthMm:finite(detail.focalLengthMm, 0) } : null;
       shotAnalysisNativeVideoSize = { width:finite(detail.width, 1920), height:finite(detail.height, 1080) };
@@ -3433,9 +3562,12 @@
       ensureShotAnalysisSession().cameraTracks = cameraTrackDetailsForAnalysis();
       analysisLog("camera-start", { settings:cameraSettingsForAnalysis(), transport:"android-camera2", audio:developerSettings.captureAudio });
       const fov = DeveloperShotAnalysis.cameraHorizontalFovDeg(shotAnalysisNativeCameraInfo, 78);
-      els.shotAnalysisCameraStatus.textContent = `Native Camera2 · ${shotAnalysisNativeCameraId} · ${shotAnalysisNativeVideoSize.width}×${shotAnalysisNativeVideoSize.height} · ${fmt(fov,0)}° · ${shotAnalysisNativeAudioEnabled ? "audio on" : "no audio"}`;
-      if (developerSettings.calibration && !DeveloperShotAnalysis.calibrationMatchesCamera(developerSettings.calibration, shotAnalysisNativeCameraId)) {
-        toast("Saved table marks belong to another lens. Mark the table again for this camera.");
+      const stillSize = detail.stillWidth && detail.stillHeight ? ` · stills ${detail.stillWidth}×${detail.stillHeight}` : "";
+      els.shotAnalysisCameraStatus.textContent = `Native Camera2 · ${shotAnalysisNativeCameraId} · ${shotAnalysisNativeVideoSize.width}×${shotAnalysisNativeVideoSize.height} @ ${shotAnalysisNativeFrameRate} fps${stillSize} · ${fmt(fov,0)}° · ${shotAnalysisNativeAudioEnabled ? "audio on" : "no audio"}`;
+      if (developerSettings.calibration && !DeveloperShotAnalysis.calibrationMatchesCamera(developerSettings.calibration, shotAnalysisNativeCameraId, shotAnalysisNativeAppliedSettings?.configurationSignature)) {
+        developerSettings.calibration = null;
+        saveDeveloperSettings();
+        toast("Camera lens or geometry settings changed. The previous table calibration was cleared.");
       }
       if (developerSettings.captureAudio && !shotAnalysisNativeAudioEnabled) toast("Camera started without audio; microphone permission is unavailable.");
       renderShotAnalysisControls();
@@ -3514,6 +3646,7 @@
       await nativeCameraCommand("stopNativeCamera", "camera-stopped");
       shotAnalysisNativeCameraActive = false;
       shotAnalysisNativeAudioEnabled = false;
+      shotAnalysisNativeAppliedSettings = null;
       setNativeCameraUiActive(false);
       els.shotAnalysisCameraStatus.textContent = "Camera off.";
       shotAnalysisMarking = false;
@@ -3559,16 +3692,20 @@
     }
   }
 
-  async function startShotAnalysisRecording() {
+  async function startShotAnalysisRecording(captureId = "") {
     if (!shotAnalysisCameraOn()) await startShotAnalysisCamera();
     if (shotAnalysisNativeCameraActive) {
       if (shotAnalysisNativeRecording) return;
       ensureShotAnalysisSession();
+      shotAnalysisActiveCaptureId = captureId || `${shotAnalysisSession.id}-clip-${String((shotAnalysisSession.clips?.length || 0) + 1).padStart(3, "0")}`;
       shotAnalysisVideoBlob = null;
       shotAnalysisNativeVideoName = "";
       shotAnalysisNativeVideoBytes = 0;
       shotAnalysisNativeVideoMimeType = "video/mp4";
-      const operation = nativeCameraCommand("startNativeRecording", "recording-started", shotAnalysisSession.id);
+      if (typeof globalThis.NativeApp?.setNativeTrackingProfile === "function") {
+        await nativeCameraCommand("setNativeTrackingProfile", "camera-profile-applied", true, developerSettings.trackingExposureUs || 1000);
+      }
+      const operation = nativeCameraCommand("startNativeRecording", "recording-started", shotAnalysisActiveCaptureId);
       shotAnalysisRecordingTransitionPromise = operation;
       renderShotAnalysisControls();
       let detail;
@@ -3582,7 +3719,7 @@
       shotAnalysisNativeVideoSize = { width:finite(detail.width, shotAnalysisNativeVideoSize.width), height:finite(detail.height, shotAnalysisNativeVideoSize.height) };
       shotAnalysisNativeFrameRate = finite(detail.frameRate, shotAnalysisNativeFrameRate);
       startNativeMotionCapture();
-      analysisLog("recording-start", { mimeType:"video/mp4", camera:cameraSettingsForAnalysis(), nativeMotionCapture:nativeMotionCaptureActive, transport:"android-camera2" });
+      analysisLog("recording-start", { captureId:shotAnalysisActiveCaptureId, mimeType:"video/mp4", audioFormat:detail.audioFormat || null, analysisSize:{ width:detail.analysisWidth || null, height:detail.analysisHeight || null }, camera:cameraSettingsForAnalysis(), nativeMotionCapture:nativeMotionCaptureActive, transport:"android-camera2" });
       renderShotAnalysisControls();
       return;
     }
@@ -3605,11 +3742,12 @@
 
   async function acceptNativeRecording(detail, reason = "recording-stop") {
     if (!detail?.url) throw new Error("Native recording did not produce a media file.");
+    appendNativeFrameMetadata(nativeJson("drainNativeFrameMetadata"));
     shotAnalysisNativeVideoName = decodeURIComponent(new URL(detail.url).pathname.split("/").pop() || "");
     shotAnalysisNativeVideoBytes = Math.max(0, finite(detail.bytes, 0));
     shotAnalysisNativeVideoMimeType = String(detail.mimeType || "video/mp4");
     if (!shotAnalysisNativeVideoName || !shotAnalysisNativeVideoBytes) throw new Error("Native recording produced an empty media file.");
-    if (shotAnalysisSession) shotAnalysisSession.video = {
+    const video = {
       mimeType:shotAnalysisNativeVideoMimeType,
       bytes:shotAnalysisNativeVideoBytes,
       transport:"android-camera2",
@@ -3617,7 +3755,19 @@
       sourceName:shotAnalysisNativeVideoName,
       interrupted:reason !== "recording-stop",
     };
-    analysisLog(reason, { mimeType:shotAnalysisNativeVideoMimeType, bytes:shotAnalysisNativeVideoBytes, transport:"android-camera2", storage:"native-app-storage" });
+    const audio = detail.pcmAudio && typeof detail.pcmAudio === "object" ? safeAnalysisValue(detail.pcmAudio) : null;
+    if (shotAnalysisSession) {
+      shotAnalysisSession.video = video;
+      shotAnalysisSession.clips ||= [];
+      shotAnalysisSession.clips.push({
+        id:shotAnalysisActiveCaptureId || `${shotAnalysisSession.id}-clip-${String(shotAnalysisSession.clips.length + 1).padStart(3, "0")}`,
+        createdAt:new Date().toISOString(),
+        video,
+        audio,
+      });
+    }
+    analysisLog(reason, { captureId:shotAnalysisActiveCaptureId, mimeType:shotAnalysisNativeVideoMimeType, bytes:shotAnalysisNativeVideoBytes, pcmBytes:audio?.pcmBytes || 0, transport:"android-camera2", storage:"native-app-storage" });
+    shotAnalysisActiveCaptureId = "";
     await persistShotAnalysisSession(reason);
     renderShotAnalysisControls();
     return shotAnalysisSession?.video || null;
@@ -3699,16 +3849,18 @@
       const index = session.imageCount + 1;
       let blob;
       let nativeMediaName = "";
+      let nativeDetail = null;
       if (shotAnalysisNativeCameraActive) {
-        const detail = await nativeCameraCommand("captureNativeStill", "still-captured", `${session.id}-${kind}-${index}`);
-        const response = await fetch(detail.url);
+        nativeDetail = await nativeCameraCommand("captureNativeStill", "still-captured", `${session.id}-${kind}-${index}`);
+        if(nativeDetail.appliedSettings) shotAnalysisNativeAppliedSettings=nativeDetail.appliedSettings;
+        const response = await fetch(nativeDetail.url);
         if (!response.ok) throw new Error(`Could not read native still (${response.status}).`);
         blob = await response.blob();
-        nativeMediaName = decodeURIComponent(new URL(detail.url).pathname.split("/").pop() || "");
+        nativeMediaName = decodeURIComponent(new URL(nativeDetail.url).pathname.split("/").pop() || "");
       } else {
         blob = await videoFrameBlob();
       }
-      const metadata = { id:`${session.id}-${kind}-${index}`, sessionId:session.id, kind, createdAt:new Date().toISOString(), mimeType:blob.type, bytes:blob.size, nativeMediaName };
+      const metadata = { id:`${session.id}-${kind}-${index}`, sessionId:session.id, kind, createdAt:new Date().toISOString(), mimeType:blob.type, bytes:blob.size, nativeMediaName, source:nativeDetail?.source||"browser-video-frame", width:nativeDetail?.width||0, height:nativeDetail?.height||0, appliedSettings:safeAnalysisValue(nativeDetail?.appliedSettings||null) };
       session.imageCount = index;
       shotAnalysisImages.push({ ...metadata, blob });
       if (shotAnalysisImages.length > 20) shotAnalysisImages.shift();
@@ -3726,6 +3878,223 @@
       toast(`Could not capture image: ${error.message}`);
       analysisLog("image-capture-error", { kind, message:error.message });
       return null;
+    }
+  }
+
+  function setShotCalibrationProgress({ fraction = 0, message = "Preparing calibration…", detail = "Keep the phone and table clear while frames are collected." } = {}) {
+    if (!els.shotCalibrationProgress) return;
+    els.shotCalibrationProgress.hidden = !shotAnalysisCalibrationRunning;
+    els.shotCalibrationProgressBar.value = clamp(fraction, 0, 1, 0);
+    els.shotCalibrationProgressValue.textContent = `${Math.round(clamp(fraction,0,1,0)*100)}%`;
+    els.shotCalibrationProgressTitle.textContent = message;
+    els.shotCalibrationProgressDetail.textContent = detail;
+  }
+
+  async function calibrationImageDataFromBlob(blob, maximumWidth = 640, sourceSize = null) {
+    const sourceWidth=finite(sourceSize?.width,0),sourceHeight=finite(sourceSize?.height,0);
+    const resizeWidth=sourceWidth>maximumWidth?maximumWidth:sourceWidth;
+    const resizeHeight=resizeWidth&&sourceHeight?Math.max(1,Math.round(sourceHeight*resizeWidth/sourceWidth)):0;
+    let bitmap;
+    try {
+      bitmap = resizeWidth
+        ? await createImageBitmap(blob,{resizeWidth,resizeHeight,resizeQuality:"high"})
+        : await createImageBitmap(blob);
+    } catch (_) { bitmap = await createImageBitmap(blob); }
+    try {
+      const width = Math.min(maximumWidth, bitmap.width);
+      const height = Math.max(1, Math.round(bitmap.height * width / Math.max(1, bitmap.width)));
+      const canvas = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(width,height) : Object.assign(document.createElement("canvas"),{width,height});
+      const context = canvas.getContext("2d", { willReadFrequently:true });
+      context.drawImage(bitmap,0,0,width,height);
+      return context.getImageData(0,0,width,height);
+    } finally {
+      bitmap.close?.();
+    }
+  }
+
+  async function captureShotCalibrationFrame(index) {
+    if (shotAnalysisNativeCameraActive) {
+      const captureId = `auto-calibration-${Date.now()}-${index}`;
+      if(typeof NativeApp?.detectNativeCalibrationLines!=="function" || typeof NativeApp?.captureNativeCalibrationStill!=="function") throw new Error("Update the Android app to use line-RANSAC calibration.");
+      const metered=nativeJson("getNativeCameraState")?.appliedSettings||{};
+      const isoRange=shotAnalysisNativeCameraInfo?.sensitivityIsoRange,range=shotAnalysisNativeCameraInfo?.exposureTimeRangeNs;
+      if(!isoRange||!range||!shotAnalysisNativeCameraInfo?.intrinsicCalibration)throw new Error("Camera2 exposure ranges and intrinsics are required for RANSAC calibration.");
+      const product=metered.exposureTimeNs*metered.iso;
+      if(!(product>0))throw new Error("Wait for the camera to meter exposure before calibrating.");
+      const sensitivities=[...new Set([isoRange.lower,100,200,400].map(v=>Math.round(clamp(v,isoRange.lower,isoRange.upper))))].sort((a,b)=>a-b);
+      const iso=sensitivities.find(v=>product/v<=250000000)??sensitivities.at(-1);
+      const middle=clamp(product/iso,range.lower,Math.min(range.upper,250000000));
+      const exposureTimeNs=Math.round(clamp(middle*[.25,1,4][index%3],range.lower,Math.min(range.upper,250000000)));
+      const detail = await nativeCameraCommand("captureNativeCalibrationStill", "still-captured", captureId,JSON.stringify({exposureTimeNs,iso,focusDistanceDiopters:metered.focusDistanceDiopters,unrotated:true}));
+      const sourceName = decodeURIComponent(new URL(detail.url).pathname.split("/").pop() || "");
+      let rectifiedName="",retained=false;
+      try {
+        const applied=detail.appliedSettings||{};
+        if(applied.distortionCorrectionMode!=null&&applied.distortionCorrectionMode!==0)throw new Error("Camera applied distortion correction; calibration requires uncorrected sensor geometry.");
+        const lines=await nativeCameraCommand("detectNativeCalibrationLines","calibration-lines-ready",sourceName,JSON.stringify({intrinsicCalibration:applied.intrinsicCalibration||shotAnalysisNativeCameraInfo.intrinsicCalibration,cropRegion:applied.cropRegion,distortion:applied.distortion||shotAnalysisNativeCameraInfo.distortion||null}));
+        rectifiedName=lines.sourceName;
+        const response = await fetch(lines.url);
+        if (!response.ok) throw new Error(`Could not read calibration frame (${response.status}).`);
+        const blob=await response.blob();
+        if(detail.appliedSettings) shotAnalysisNativeAppliedSettings=detail.appliedSettings;
+        retained=true;
+        return {blob,rectifiedSourceName:rectifiedName,coarse:await calibrationImageDataFromBlob(blob,1280,{width:lines.sourceWidth,height:lines.sourceHeight}),detail:{...detail,width:lines.sourceWidth,height:lines.sourceHeight},lines};
+      } finally {
+        if (sourceName) try { globalThis.NativeApp?.deleteNativeCaptureMedia?.(sourceName); } catch (_) {}
+        if (rectifiedName&&!retained) try { globalThis.NativeApp?.deleteNativeCaptureMedia?.(rectifiedName); } catch (_) {}
+      }
+    }
+    const blob=await videoFrameBlob();
+    return {blob,coarse:await calibrationImageDataFromBlob(blob,640),detail:{source:"browser-video-frame"}};
+  }
+
+  function calibrationInitialPose(table) {
+    const distanceM = developerSettings.cameraDistanceCm/100;
+    const heightAboveTableM = table.netHeight + developerSettings.cameraHeightAboveNetCm/100;
+    const baseDown = Math.atan2(heightAboveTableM,distanceM+table.width/2)*180/Math.PI;
+    return {
+      alongM:developerSettings.calibration?.pose?.alongM || 0,
+      distanceM,
+      heightAboveTableM,
+      yawDeg:developerSettings.calibration?.pose?.yawDeg || 0,
+      downDeg:baseDown+developerSettings.cameraPitchDeg,
+      rollDeg:developerSettings.calibration?.pose?.rollDeg || 0,
+      fovScale:developerSettings.calibration?.pose?.fovScale || 1,
+      netStringThicknessM:(developerSettings.calibration?.netStringThicknessMm || 4)/1000,
+    };
+  }
+
+  function fittedCalibrationLandmarks(pose, image, table, cameraModel = null) {
+    const geometry = CameraExtrinsicCalibration.modelGeometry(pose, {
+      width:image.width,
+      height:image.height,
+      horizontalFovDeg:DeveloperShotAnalysis.cameraHorizontalFovDeg(shotAnalysisNativeCameraInfo,78),
+      ...(cameraModel||developerSettings.calibration?.cameraIntrinsics||{}),
+    },table,developerSettings.cameraSide);
+    const cornerOrder = developerSettings.cameraSide === "right" ? [0,1,2,3] : [1,0,3,2];
+    const netOrder = developerSettings.cameraSide === "right" ? [1,0] : [0,1];
+    const points = cornerOrder.map(index=>geometry.corners[index]).concat(netOrder.map(index=>geometry.netTopPoints[index]));
+    if (points.some(point=>!point)) throw new Error("The fitted table extends behind the camera. Reframe the whole table and try again.");
+    return points
+      .map(point=>({x:point.x/image.width,y:point.y/image.height}));
+  }
+
+  async function autoCalibrateShotAnalysis() {
+    if (shotAnalysisCalibrationRunning || !shotAnalysisCameraOn() || shotAnalysisRecordingBusy() || shotDatasetCaptureRunning) return;
+    shotAnalysisCalibrationRunning = true;
+    lastCameraCalibrationError=null;
+    shotAnalysisMarking = false;
+    renderShotAnalysisControls();
+    setShotCalibrationProgress({fraction:.01,message:"Checking camera stability…"});
+    analysisLog("table-auto-calibration-start",{cameraSide:developerSettings.cameraSide});
+    const temporaryMotionCapture = !nativeMotionCaptureActive && isNativeAndroidHost();
+    let motionBatch = null;
+    let profileLocked = false;
+    const captures=[];
+    try {
+      if (temporaryMotionCapture) nativeJson("startMotionCapture",`table-calibration-${Date.now()}`);
+      await new Promise(resolve=>setTimeout(resolve,700));
+      if(shotAnalysisNativeCameraActive&&typeof globalThis.NativeApp?.setNativeCalibrationProfile==="function") {
+        const profile=await nativeCameraCommand("setNativeCalibrationProfile","camera-profile-applied",true);
+        profileLocked=true;
+        if(profile.appliedSettings) shotAnalysisNativeAppliedSettings=profile.appliedSettings;
+      }
+      for (let index=0;index<3;index+=1) {
+        setShotCalibrationProgress({fraction:.03+.18*index/3,message:`Collecting full-resolution frame ${index+1} of 3…`,detail:"Exposure, white balance, focus, lens, crop and stabilization are held consistent across the burst."});
+        captures.push(await captureShotCalibrationFrame(index));
+        if(index<2) await new Promise(resolve=>setTimeout(resolve,280));
+      }
+      const signatures=[...new Set(captures.map(capture=>capture.detail?.appliedSettings?.configurationSignature).filter(Boolean))];
+      if(signatures.length>1) throw new Error("The camera changed lens or crop during calibration. Select one lens and try again.");
+      if (temporaryMotionCapture) motionBatch=nativeJson("stopMotionCapture");
+      const motionSamples=motionBatch?.samples||[];
+      const stability=CameraExtrinsicCalibration.motionStability(motionSamples,shotAnalysisSession?.motion?.sampleLayout||[]);
+      if(stability.gyroSamples>=4&&!stability.stable) throw new Error("The phone moved during calibration. Keep the tripod still and try again.");
+      const gravityConstraint=CameraExtrinsicCalibration.gravityOrientation(
+        motionSamples,
+        shotAnalysisSession?.motion?.sampleLayout||[],
+        finite(shotAnalysisNativeCameraInfo?.sensorOrientationDeg,finite(globalThis.screen?.orientation?.angle,0)),
+      );
+      if(!gravityConstraint) throw new Error("Gravity orientation was unavailable. Keep the phone still and try calibration again.");
+      if(Math.abs(gravityConstraint.rollDeg)>20||gravityConstraint.downDeg< -25||gravityConstraint.downDeg>65)throw new Error("Use a roughly level landscape side view for calibration.");
+      const table=library.calibration?.table||{length:2.74,width:1.525,netHeight:.1525};
+      const frames=captures.map(capture=>capture.coarse);
+      const reference=captures[Math.floor(captures.length/2)],detected=reference.lines;
+      if(!detected)throw new Error("Native table-line detection is unavailable.");
+      const calibratedCamera={...detected.camera,distortion:[0,0,0,0,0]};
+      const ransacCamera=CameraExtrinsicCalibration.cameraIntrinsics(calibratedCamera,detected.width,detected.height);
+      const ransacInput={width:detected.width,height:detected.height,camera:ransacCamera,lines:detected.lines,up:gravityConstraint.cameraGravity.map(v=>-v)};
+      setShotCalibrationProgress({fraction:.21,message:"Finding a table from line consensus…",detail:"Testing perimeter stripes, center stripe, table seam and net tape."});
+      const ransac=await CameraLineRansac.fit(ransacInput,{table,trials:300,onProgress:update=>setShotCalibrationProgress({fraction:.21+.23*update.fraction,message:update.message}),yieldFn:()=>new Promise(resolve=>setTimeout(resolve,0))});
+      const candidates=ransac.candidates.map(c=>CameraLineRansac.toPose(c,developerSettings.cameraSide,table)).filter(p=>p.distanceM>=.08&&Math.abs(p.alongM)<=2&&Math.abs(p.yawDeg)<=65);
+      if(!candidates.length)throw new Error("RANSAC found no supported side-view pose. Inspect the visible table lines.");
+      const consensus=CameraLineRansac.poseEvaluator(ransacInput,developerSettings.cameraSide,table);
+      if(typeof globalThis.NativeApp?.prepareNativeCalibrationFeatures!=="function")throw new Error("Update the Android app for prototype feature preparation.");
+      const prototypeCamera={...calibratedCamera,width:detected.sourceWidth,height:detected.sourceHeight};
+      const seeds=candidates.map(p=>CameraPrototypeRefinement.parametersFromPose(p,prototypeCamera,developerSettings.cameraSide).parameters);
+      const anchorConsensus=consensus(candidates[0]).score;
+      const fitted=await CameraPrototypeRefinement.refine({camera:prototypeCamera,up:ransacInput.up,samples:CameraPrototypeModel,candidates:seeds,anchorParameters:seeds[0],globalPriors:false,
+        // Retain line evidence (including net and seam) while the unchanged
+        // surface-only direct objective refines the stripes.
+        acceptCandidate:p=>consensus(CameraPrototypeRefinement.toPose(p,ransacInput.up,prototypeCamera,developerSettings.cameraSide)).score>=anchorConsensus-.15,
+        loadLevel:async width=>{
+          const features=await nativeCameraCommand("prepareNativeCalibrationFeatures","calibration-features-ready",reference.rectifiedSourceName,width);
+          try{
+            const response=await fetch(features.url);if(!response.ok)throw new Error("Could not read prototype feature maps");
+            const buffer=await response.arrayBuffer(),count=features.width*features.height;
+            if(buffer.byteLength!==count*5*4)throw new Error("Invalid native feature-map size");
+            const frame={...features,sampling_mode:width<=816?'linear':'bilinear'};
+            ['gray','gradient_x','gradient_y','table_probability','surface_clear'].forEach((name,i)=>frame[name]=new Float32Array(buffer,i*count*4,count));return frame;
+          }finally{globalThis.NativeApp?.deleteNativeCaptureMedia?.(features.sourceName);}
+        },
+        onProgress:update=>setShotCalibrationProgress({fraction:.44+.54*update.fraction,message:update.message,detail:'Original paired-stripe cost and bounded Powell; final level uses the source still resolution.'}),
+        yieldFn:()=>new Promise(resolve=>setTimeout(resolve,0)),
+      });
+      const fittedPose=CameraPrototypeRefinement.toPose(fitted.parameters,ransacInput.up,prototypeCamera,developerSettings.cameraSide);
+      const fineImage={width:detected.sourceWidth,height:detected.sourceHeight};
+      const result={pose:fittedPose,colourModel:null,quality:{algorithm:fitted.method,objective:fitted.objective,score:-fitted.cost,confidence:'low',validated:false,
+        selectedStage:fitted.selectedStage,anchorConsensus,selectedConsensus:consensus(fittedPose).score,
+        refinementLevels:fitted.levels,selection:fitted.selection,captureSize:fineImage,refinementSize:fineImage,captureSource:reference.detail.source,gravity:gravityConstraint,
+        captureProfiles:captures.map(c=>c.detail.appliedSettings)}};
+      const ambiguousCandidate=true;
+      if(profileLocked) {
+        const profile=await nativeCameraCommand("setNativeCalibrationProfile","camera-profile-applied",false);
+        profileLocked=false;
+        if(profile.appliedSettings) shotAnalysisNativeAppliedSettings=profile.appliedSettings;
+      }
+      const landmarks=fittedCalibrationLandmarks(result.pose,fineImage,table,detected.camera);
+      const homography=DeveloperShotAnalysis.tableHomography(landmarks,table,developerSettings.cameraSide);
+      developerSettings.calibration={
+        coordinateVersion:3,
+        landmarks,homography,method:"projected-model",pose:result.pose,quality:{...result.quality,motion:stability},colourModel:result.colourModel,
+        netStringThicknessMm:result.pose.netStringThicknessM*1000,
+        camera:cameraSettingsForAnalysis(),cameraIntrinsics:detected.camera,ransac:{...ransac,input:ransacInput},cameraSide:developerSettings.cameraSide,updatedAt:new Date().toISOString(),
+      };
+      developerSettings.showCalibrationProjection=true;
+      developerSettings.cameraDistanceCm=Math.round(result.pose.distanceM*100/10)*10;
+      developerSettings.cameraHeightAboveNetCm=Math.round((result.pose.heightAboveTableM-table.netHeight)*100/5)*5;
+      const baseDown=Math.atan2(result.pose.heightAboveTableM,result.pose.distanceM+table.width/2)*180/Math.PI;
+      developerSettings.cameraPitchDeg=Math.round(clamp(result.pose.downDeg-baseDown,-15,20,0));
+      saveDeveloperSettings();
+      analysisLog("table-auto-calibration",developerSettings.calibration);
+      await persistShotAnalysisSession("table-auto-calibration");
+      setShotCalibrationProgress({fraction:1,message:"Calibration fit complete.",detail:"Inspect the projected table and net string over the camera image."});
+      toast(ambiguousCandidate ? "Prototype table fit ready · inspect the projection" : `Camera/table calibration fitted · ${result.quality.confidence} confidence`);
+    } catch(error) {
+      if(temporaryMotionCapture&&motionBatch==null) try { nativeJson("stopMotionCapture"); } catch(_) {}
+      analysisLog("table-auto-calibration-error",{message:error.message});
+      lastCameraCalibrationError=error.message;
+      toast(error.message);
+    } finally {
+      if(profileLocked) try {
+        const profile=await nativeCameraCommand("setNativeCalibrationProfile","camera-profile-applied",false);
+        if(profile.appliedSettings) shotAnalysisNativeAppliedSettings=profile.appliedSettings;
+      } catch(_) {}
+      for(const capture of captures)if(capture.rectifiedSourceName)try{globalThis.NativeApp?.deleteNativeCaptureMedia?.(capture.rectifiedSourceName);}catch(_){}
+      shotAnalysisCalibrationRunning=false;
+      renderDeveloperSettings();
+      renderShotAnalysisControls();
+      drawShotAnalysisOverlay();
     }
   }
 
@@ -3851,6 +4220,14 @@
   }
 
   async function closeShotAnalysis() {
+    if (shotSingleCaptureRunning) {
+      toast("The single-ball pilot is still recording. Wait a few seconds for the clip to finish.");
+      return;
+    }
+    if (shotAnalysisCalibrationRunning) {
+      toast("Calibration is still fitting the table. Keep the phone still for a few more seconds.");
+      return;
+    }
     let closeError = null;
     try {
       if (shotDatasetCaptureRunning) {
@@ -3899,7 +4276,23 @@
     if (!shotAnalysisSession) return;
     if (typeof globalThis.NativeApp?.exportDatasetZip === "function") {
       const media = [];
-      if (shotAnalysisNativeVideoName && shotAnalysisNativeVideoBytes > 0) {
+      const seen = new Set();
+      (shotAnalysisSession.clips || []).forEach((clip, index) => {
+        const base = String(clip.id || `${shotAnalysisSession.id}-clip-${index + 1}`).replace(/[^A-Za-z0-9._-]/g, "_");
+        if (clip.video?.sourceName && !seen.has(clip.video.sourceName)) {
+          seen.add(clip.video.sourceName);
+          media.push({ sourceName:clip.video.sourceName, archiveName:`clips/${base}.mp4` });
+        }
+        if (clip.audio?.wavSourceName && !seen.has(clip.audio.wavSourceName)) {
+          seen.add(clip.audio.wavSourceName);
+          media.push({ sourceName:clip.audio.wavSourceName, archiveName:`clips/${base}.wav` });
+        }
+        if (clip.audio?.metadataSourceName && !seen.has(clip.audio.metadataSourceName)) {
+          seen.add(clip.audio.metadataSourceName);
+          media.push({ sourceName:clip.audio.metadataSourceName, archiveName:`clips/${base}-audio.json` });
+        }
+      });
+      if (shotAnalysisNativeVideoName && shotAnalysisNativeVideoBytes > 0 && !seen.has(shotAnalysisNativeVideoName)) {
         const extension = shotAnalysisNativeVideoMimeType.includes("mp4") ? "mp4" : "webm";
         media.push({ sourceName:shotAnalysisNativeVideoName, archiveName:`${shotAnalysisSession.id}.${extension}` });
       }
@@ -3917,6 +4310,84 @@
       const extension = image.mimeType?.includes("png") ? "png" : "jpg";
       downloadBlobFile(`${shotAnalysisSession.id}-${String(index + 1).padStart(2,"0")}-${image.kind}.${extension}`, image.blob);
     });
+  }
+
+  async function startSingleBallCapture() {
+    if (shotSingleCaptureRunning || shotDatasetCaptureRunning || shotDatasetCaptureStarting) return;
+    if (!robot) {
+      els.shotSingleStatus.textContent = "Robot controller is unavailable in this build.";
+      return;
+    }
+    if (!robot.connected || !robot.authenticated) {
+      els.shotSingleStatus.textContent = "Connect and authenticate Nova; capture will start after it is ready.";
+      requestRobotConnection("Single-ball camera pilot", () => { void startSingleBallCapture(); });
+      return;
+    }
+    const presetKey = Object.prototype.hasOwnProperty.call(DEFAULT_SHOT_PRESETS, els.shotSinglePreset.value)
+      ? els.shotSinglePreset.value : "noSpinCenter";
+    const preset = DEFAULT_SHOT_PRESETS[presetKey];
+    const exposureUs = Math.round(clamp(els.shotTrackingExposure.value, 500, 2000, 1000));
+    developerSettings.trackingExposureUs = exposureUs;
+    saveDeveloperSettings();
+    shotSingleCaptureRunning = true;
+    renderShotAnalysisControls();
+    let captureEntry = null;
+    try {
+      await startShotAnalysisCamera();
+      if (developerSettings.captureAudio && !shotAnalysisNativeAudioEnabled) {
+        throw new Error("Raw bounce audio is enabled but microphone permission or input is unavailable.");
+      }
+      const session = ensureShotAnalysisSession();
+      session.clips ||= [];
+      session.singleBallCaptures ||= [];
+      const captureId = `${session.id}-single-${String(session.singleBallCaptures.length + 1).padStart(3, "0")}`;
+      captureEntry = {
+        captureId,
+        presetKey,
+        label:preset.label,
+        params:safeAnalysisValue(preset.params),
+        exposureTimeUsRequested:exposureUs,
+        status:"preparing",
+        startedAt:new Date().toISOString(),
+        preRollSeconds:.75,
+        postRollSeconds:1.25,
+      };
+      session.singleBallCaptures.push(captureEntry);
+      els.shotSingleStatus.textContent = `Starting ${exposureUs} µs exposure capture…`;
+      await startShotAnalysisRecording(captureId);
+      captureEntry.status = "recording";
+      analysisLog("single-ball-capture-start", captureEntry);
+      await new Promise(resolve => setTimeout(resolve, 750));
+      shotAnalysisExpectedShot = analysisShotSnapshot({ label:preset.label, nodeType:"shot", params:preset.params, baseParams:preset.params });
+      els.shotSingleStatus.textContent = `Recording · firing ${preset.label.toLowerCase()}…`;
+      let shotCompleted = false;
+      await runCalibrationTestShot(preset.params, `${preset.label} camera pilot`, () => { shotCompleted = true; });
+      captureEntry.shotCompleted = shotCompleted;
+      await new Promise(resolve => setTimeout(resolve, shotCompleted ? 1250 : 300));
+      if (shotAnalysisRecordingActive() || shotAnalysisRecordingTransitionPromise) await stopShotAnalysisRecording();
+      captureEntry.status = shotCompleted ? "complete" : "shot-not-confirmed";
+      captureEntry.finishedAt = new Date().toISOString();
+      await persistShotAnalysisSession("single-ball-capture");
+      els.shotSingleStatus.textContent = shotCompleted
+        ? `${preset.label} saved with video, raw WAV and synchronized diagnostics.`
+        : "The clip was saved, but Nova did not confirm a completed ball. Review the log before using it.";
+    } catch (error) {
+      if (shotAnalysisRecordingActive() || shotAnalysisRecordingTransitionPromise) {
+        try { await stopShotAnalysisRecording(); } catch (_) {}
+      }
+      if (captureEntry) {
+        captureEntry.status = "error";
+        captureEntry.error = error.message;
+        captureEntry.finishedAt = new Date().toISOString();
+      }
+      analysisLog("single-ball-capture-error", { message:error.message });
+      els.shotSingleStatus.textContent = `Single-ball capture failed: ${error.message}`;
+      toast(error.message);
+    } finally {
+      shotAnalysisExpectedShot = null;
+      shotSingleCaptureRunning = false;
+      renderShotAnalysisControls();
+    }
   }
 
   async function startShotDatasetCapture() {
@@ -3940,11 +4411,12 @@
         if (!hasAudio) throw new Error("Microphone audio is required while Capture microphone audio is enabled. Grant microphone permission or turn that option off.");
       }
 
-      const config = shotDatasetConfigFromInputs();
+      const automationConfig = shotDatasetAutomationConfig;
+      const config = automationConfig || shotDatasetConfigFromInputs();
       developerSettings.datasetRepetitions = config.repetitions;
       developerSettings.datasetIntervalSeconds = config.intervalSeconds;
       saveDeveloperSettings();
-      const { drill, manifest } = buildDatasetProtocolDrill(config.repetitions, config.intervalSeconds);
+      const { drill, manifest } = buildDatasetProtocolDrill(config.repetitions, config.intervalSeconds, config.conditions);
       const captureSeconds = 2.5 + Math.max(0, manifest.sampleCount - 1) * manifest.intervalSeconds;
       const expectedCaptureBytes = Math.ceil((captureSeconds + 30) * 1_600_000 + 128 * 1024 * 1024);
       const nativeStorage = nativeJson("getNativeCaptureStorage");
@@ -3955,6 +4427,7 @@
       const session = ensureShotAnalysisSession();
       session.dataset = {
         ...manifest,
+        automation:safeAnalysisValue(automationConfig),
         status:"prepared",
         calibrationLandmarkCount:landmarkCount,
         calibrationComplete:landmarkCount >= 6,
@@ -4028,6 +4501,7 @@
             resolveShotDatasetFinalize = null;
             shotDatasetFinalizePromise = null;
             shotDatasetFinalizeAction = null;
+            shotDatasetAutomationConfig = null;
             cleanupTransientDatasetDrill();
             renderShotAnalysisControls();
           }
@@ -4049,6 +4523,7 @@
       await startPlayback({
         finiteSets:1,
         purpose:"balanced-dataset",
+        automation:Boolean(automationConfig),
         onReady:async () => {
           liveTuning = { ...DrillAdjustments.DEFAULT_TUNING };
           liveTuningRevision += 1;
@@ -4075,6 +4550,7 @@
         resolveShotDatasetFinalize?.();
         resolveShotDatasetFinalize = null;
         shotDatasetFinalizePromise = null;
+        shotDatasetAutomationConfig = null;
         cleanupTransientDatasetDrill();
       }
       els.shotDatasetStatus.textContent = `Dataset capture could not start: ${error.message}`;
@@ -7265,16 +7741,7 @@
     </div>`;
   }
   function airProperties(calibration = library.calibration) {
-    const p = calibration.physics;
-    const temperatureK = p.airTemperatureC + 273.15;
-    const pressurePa = p.airPressureKpa * 1000;
-    const density = pressurePa / (p.dryAirGasConstant * temperatureK);
-    const dynamicViscosity = p.sutherlandMu0
-      * Math.pow(temperatureK / p.sutherlandT0, 1.5)
-      * (p.sutherlandT0 + p.sutherlandS)
-      / (temperatureK + p.sutherlandS);
-    const kinematicViscosity = dynamicViscosity / density;
-    return { temperatureK, pressurePa, density, dynamicViscosity, kinematicViscosity };
+    return BallTrajectoryModel.airProperties(calibration);
   }
 
   function interpolatePiecewise(x, xs, ys) {
@@ -7290,31 +7757,7 @@
   }
 
   function dragCoefficientAt(speed, omegaMagnitude, calibration = library.calibration) {
-    const rows = dragCoefficientModel();
-    const clippedSpeed = clamp(speed, rows[0].speed, 30, rows[0].speed);
-    const radius = calibration.physics.ballDiameterM / 2;
-    const spinRatio = clippedSpeed > 1e-9 ? radius * omegaMagnitude / clippedSpeed : 0;
-    const rowValue = row => interpolatePiecewise(spinRatio, row.spinRatio, row.cd);
-
-    if (clippedSpeed <= rows[0].speed) return rowValue(rows[0]) * calibration.physics.dragScale;
-    if (clippedSpeed <= rows.at(-1).speed) {
-      for (let index = 1; index < rows.length; index += 1) {
-        const right = rows[index];
-        const left = rows[index - 1];
-        if (clippedSpeed <= right.speed) {
-          const ratio = (clippedSpeed - left.speed) / (right.speed - left.speed || 1);
-          return (rowValue(left) + ratio * (rowValue(right) - rowValue(left)))
-            * calibration.physics.dragScale;
-        }
-      }
-    }
-
-    // The source model linearly extrapolates above 17.5 m/s to about 30 m/s.
-    const left = rows.at(-2);
-    const right = rows.at(-1);
-    const ratio = (clippedSpeed - right.speed) / (right.speed - left.speed || 1);
-    const extrapolated = rowValue(right) + ratio * (rowValue(right) - rowValue(left));
-    return clamp(extrapolated, .15, .9, rowValue(right)) * calibration.physics.dragScale;
+    return BallTrajectoryModel.dragCoefficientAt(speed, omegaMagnitude, calibration);
   }
 
   function magnusRowValue(row, omegaMagnitude) {
@@ -7325,118 +7768,19 @@
   }
 
   function magnusCoefficientAt(speed, omegaMagnitude, calibration = library.calibration) {
-    const rows = magnusCoefficientModel();
-    const clippedSpeed = clamp(speed, rows[0].speed, rows.at(-1).speed, rows[0].speed);
-    if (clippedSpeed <= rows[0].speed) {
-      return magnusRowValue(rows[0], omegaMagnitude) * calibration.physics.magnusScale;
-    }
-    for (let index = 1; index < rows.length; index += 1) {
-      const right = rows[index];
-      const left = rows[index - 1];
-      if (clippedSpeed <= right.speed) {
-        const ratio = (clippedSpeed - left.speed) / (right.speed - left.speed || 1);
-        const value = magnusRowValue(left, omegaMagnitude)
-          + ratio * (magnusRowValue(right, omegaMagnitude) - magnusRowValue(left, omegaMagnitude));
-        return Math.max(0, value) * calibration.physics.magnusScale;
-      }
-    }
-    return magnusRowValue(rows.at(-1), omegaMagnitude) * calibration.physics.magnusScale;
+    return BallTrajectoryModel.magnusCoefficientAt(speed, omegaMagnitude, calibration);
   }
 
   function aerodynamicState(velocity, omega, calibration = library.calibration) {
-    const p = calibration.physics;
-    const air = airProperties(calibration);
-    const relativeVelocity = {
-      x: velocity.x - p.wind.x,
-      y: velocity.y - p.wind.y,
-      z: velocity.z - p.wind.z,
-    };
-    const speed = Math.hypot(relativeVelocity.x, relativeVelocity.y, relativeVelocity.z);
-    const omegaMagnitude = Math.hypot(omega.x, omega.y, omega.z);
-    const radius = p.ballDiameterM / 2;
-    const reynolds = speed * p.ballDiameterM / air.kinematicViscosity;
-    const spinRatio = speed > 1e-9 ? radius * omegaMagnitude / speed : 0;
-    const dragCoefficient = dragCoefficientAt(speed, omegaMagnitude, calibration);
-    const magnusCoefficient = magnusCoefficientAt(speed, omegaMagnitude, calibration);
-    return {
-      air,
-      relativeVelocity,
-      speed,
-      omegaMagnitude,
-      reynolds,
-      spinRatio,
-      dragCoefficient,
-      magnusCoefficient,
-    };
+    return BallTrajectoryModel.aerodynamicState(velocity, omega, calibration);
   }
 
   function flightAcceleration(velocity, omega, calibration = library.calibration) {
-    const p = calibration.physics;
-    const aero = aerodynamicState(velocity, omega, calibration);
-    const radius = p.ballDiameterM / 2;
-    const area = Math.PI * radius * radius;
-    const volume = 4 / 3 * Math.PI * radius * radius * radius;
-    const mass = p.ballMassKg;
-    const v = aero.relativeVelocity;
-    const dragFactor = -.5 * aero.dragCoefficient * aero.air.density * area * aero.speed / mass;
-    const drag = {
-      x: dragFactor * v.x,
-      y: dragFactor * v.y,
-      z: dragFactor * v.z,
-    };
-
-    // The source equation is -Cm*rho*V*(v × omega).
-    // omega × v is the equivalent positive cross-product form.
-    const omegaCrossVelocity = {
-      x: omega.y * v.z - omega.z * v.y,
-      y: omega.z * v.x - omega.x * v.z,
-      z: omega.x * v.y - omega.y * v.x,
-    };
-    const magnusFactor = aero.magnusCoefficient * aero.air.density * volume / mass;
-    const magnus = {
-      x: magnusFactor * omegaCrossVelocity.x,
-      y: magnusFactor * omegaCrossVelocity.y,
-      z: magnusFactor * omegaCrossVelocity.z,
-    };
-    return {
-      x: drag.x + magnus.x,
-      y: drag.y + magnus.y,
-      z: drag.z + magnus.z - calibration.gravity,
-    };
+    return BallTrajectoryModel.flightAcceleration(velocity, omega, calibration);
   }
 
   function rk4FlightStep(position, velocity, omega, dt, calibration) {
-    const a1 = flightAcceleration(velocity, omega, calibration);
-    const v2 = {
-      x: velocity.x + a1.x * dt / 2,
-      y: velocity.y + a1.y * dt / 2,
-      z: velocity.z + a1.z * dt / 2,
-    };
-    const a2 = flightAcceleration(v2, omega, calibration);
-    const v3 = {
-      x: velocity.x + a2.x * dt / 2,
-      y: velocity.y + a2.y * dt / 2,
-      z: velocity.z + a2.z * dt / 2,
-    };
-    const a3 = flightAcceleration(v3, omega, calibration);
-    const v4 = {
-      x: velocity.x + a3.x * dt,
-      y: velocity.y + a3.y * dt,
-      z: velocity.z + a3.z * dt,
-    };
-    const a4 = flightAcceleration(v4, omega, calibration);
-
-    const nextVelocity = {
-      x: velocity.x + dt / 6 * (a1.x + 2 * a2.x + 2 * a3.x + a4.x),
-      y: velocity.y + dt / 6 * (a1.y + 2 * a2.y + 2 * a3.y + a4.y),
-      z: velocity.z + dt / 6 * (a1.z + 2 * a2.z + 2 * a3.z + a4.z),
-    };
-    const nextPosition = {
-      x: position.x + dt / 6 * (velocity.x + 2 * v2.x + 2 * v3.x + v4.x),
-      y: position.y + dt / 6 * (velocity.y + 2 * v2.y + 2 * v3.y + v4.y),
-      z: position.z + dt / 6 * (velocity.z + 2 * v2.z + 2 * v3.z + v4.z),
-    };
-    return { position: nextPosition, velocity: nextVelocity };
+    return BallTrajectoryModel.rk4FlightStep(position, velocity, omega, dt, calibration);
   }
 
   function interpolateVector(a, b, ratio) {
@@ -10924,6 +11268,7 @@
     if (!validation.valid) { els.runStatus.textContent = "Fix drill errors before playing"; toast("Fix drill errors before playing."); return; }
     if (validation.trajectoryWarnings.length) {
       const acknowledgementKey = trajectoryWarningAcknowledgementKey(drill, validation.trajectoryWarnings);
+      if (options.automation) acknowledgedTrajectoryWarnings.add(acknowledgementKey);
       if (!acknowledgedTrajectoryWarnings.has(acknowledgementKey)) {
         els.runStatus.textContent = "Waiting for trajectory confirmation…";
         askConfirm(
@@ -10939,6 +11284,7 @@
         return;
       }
     }
+    if (options.automation) poseStaleAcknowledged = true;
     if (!poseStaleAcknowledged && PoseCalibration.isStale(currentPoseSession())) {
       els.runStatus.textContent = "Waiting for robot-position confirmation…";
       askConfirm(
@@ -11115,11 +11461,20 @@
         showActiveBatch(currentBatch, "checking Nova Ready…");
         let ballBaseline = robot.ballCounter;
         const startRequestedAt = performance.now();
+        analysisLog("shot-command-requested", {
+          transport:"nova-start", expectedShot:safeAnalysisValue(shotAnalysisExpectedShot),
+          robotBallCounterBaseline:ballBaseline, firstPauseSeconds:firstPause,
+        });
         const started = await robot.beginBatch(startPacket, {
           description: "endless one-slot stream",
           shouldStart: playbackStillRequested,
         });
         if (started == null || !playbackStillRequested()) return;
+        analysisLog("shot-command-accepted", {
+          transport:"nova-start", expectedShot:safeAnalysisValue(shotAnalysisExpectedShot),
+          robotBallCounterBaseline:ballBaseline,
+          commandRoundTripMs:Number((performance.now()-startRequestedAt).toFixed(3)), firstPauseSeconds:firstPause,
+        });
         robot.log(`Ready check, heartbeat, and Start accepted in ${Math.round(performance.now() - startRequestedAt)} ms · first-ball pre-pause ${fmt(firstPause,2)} s`);
         showActiveBatch(currentBatch, `started · first ball in about ${fmt(firstPause,1)}s`);
         const liveContext = {
@@ -11154,7 +11509,11 @@
             candidate = await enqueuePlaybackUpdate(async () => {
               if (playbackLiveContext !== liveContext || !playbackRunning || token !== playbackToken) return null;
               const replacement = retuneIfNeeded(candidate);
+              const requestedAt=performance.now();
+              const expectedShot=analysisShotSnapshot(replacement.shots[0]);
+              analysisLog("shot-command-requested", {transport:"nova-live-update",expectedShot:safeAnalysisValue(expectedShot),robotBallCounterBaseline:ballBaseline});
               await robot.updateActiveSequence(replacement.liveUpdatePacket, { description: "next streaming shot" });
+              analysisLog("shot-command-accepted", {transport:"nova-live-update",expectedShot:safeAnalysisValue(expectedShot),robotBallCounterBaseline:ballBaseline,commandRoundTripMs:Number((performance.now()-requestedAt).toFixed(3))});
               liveContext.currentBatch = replacement;
               liveContext.timingHistory = timingHistorySnapshot(completedTimingHistory);
               liveContext.expectedEndAt = performance.now() + replacement.encodedSeconds * 1000;
@@ -11189,11 +11548,22 @@
           showActiveBatch(currentBatch, "checking Nova Ready…");
           let ballBaseline = robot.ballCounter;
           const startRequestedAt = performance.now();
+          analysisLog("shot-command-requested", {
+            transport:"nova-start", expectedShot:safeAnalysisValue(shotAnalysisExpectedShot),
+            robotBallCounterBaseline:ballBaseline, firstPauseSeconds:firstPause,
+            queuedShotCount:segment.batches.length,
+          });
           const started = await robot.beginBatch(startPacket, {
             description: `${segment.batches.length}-shot one-slot stream`,
             shouldStart: playbackStillRequested,
           });
           if (started == null || !playbackStillRequested()) break;
+          analysisLog("shot-command-accepted", {
+            transport:"nova-start", expectedShot:safeAnalysisValue(shotAnalysisExpectedShot),
+            robotBallCounterBaseline:ballBaseline,
+            commandRoundTripMs:Number((performance.now()-startRequestedAt).toFixed(3)), firstPauseSeconds:firstPause,
+            queuedShotCount:segment.batches.length,
+          });
           robot.log(`Ready check, heartbeat, and Start accepted in ${Math.round(performance.now() - startRequestedAt)} ms · first-ball pre-pause ${fmt(firstPause,2)} s`);
           showActiveBatch(currentBatch, `started · first ball in about ${fmt(firstPause,1)}s`);
           const liveContext = {
@@ -11213,7 +11583,11 @@
             candidate = await enqueuePlaybackUpdate(async () => {
               if (playbackLiveContext !== liveContext || !playbackRunning || token !== playbackToken) return null;
               const replacement = retuneIfNeeded(candidate);
+              const requestedAt=performance.now();
+              const expectedShot=analysisShotSnapshot(replacement.shots[0]);
+              analysisLog("shot-command-requested", {transport:"nova-live-update",expectedShot:safeAnalysisValue(expectedShot),robotBallCounterBaseline:ballBaseline});
               await robot.updateActiveSequence(replacement.liveUpdatePacket, { description: "next streaming shot" });
+              analysisLog("shot-command-accepted", {transport:"nova-live-update",expectedShot:safeAnalysisValue(expectedShot),robotBallCounterBaseline:ballBaseline,commandRoundTripMs:Number((performance.now()-requestedAt).toFixed(3))});
               liveContext.currentBatch = replacement;
               liveContext.timingHistory = timingHistorySnapshot(completedTimingHistory);
               liveContext.expectedEndAt = performance.now() + replacement.encodedSeconds * 1000;
@@ -11534,7 +11908,7 @@
     saved.startNodeId = saved.nodes[0]?.id || null;
     saved.nodes.slice(0, -1).forEach((node, index) => saved.edges.push({
       id: makeId("edge"), source: node.id, sourceSlot: "next", target: saved.nodes[index + 1].id,
-      weight: 1, delaySeconds: tunedDelaySeconds(effective[index + 1].shot.delayBefore),
+      weight: 1, delaySeconds: tunedDelaySeconds(effective[index + 1].shot.delayBefore), timingMode: "manual", autoSpeedPct: 100,
     }));
     library.drills.push(saved);
     library.activeDrillSource = "user";
@@ -12345,6 +12719,7 @@
     els.shotAnalysisRecordBtn.addEventListener("click", () => { void toggleShotAnalysisRecording(); });
     els.shotAnalysisSnapshotBtn.addEventListener("click", () => { void captureShotAnalysisImage("still"); });
     els.shotAnalysisBackgroundBtn.addEventListener("click", () => { void captureShotAnalysisImage("background"); });
+    els.shotAnalysisAutoCalibrateBtn.addEventListener("click", () => { void autoCalibrateShotAnalysis(); });
     els.shotAnalysisMarkTableBtn.addEventListener("click", beginShotAnalysisLandmarks);
     els.shotAnalysisResetTableBtn.addEventListener("click", resetShotAnalysisLandmarks);
     els.shotAnalysisCameraSide.addEventListener("change", () => {
@@ -12357,11 +12732,22 @@
       renderShotAnalysisControls();
       toast("Camera side saved · mark the table for this viewpoint");
     });
+    els.shotAnalysisShowProjectionInput.addEventListener("change", () => {
+      developerSettings.showCalibrationProjection=els.shotAnalysisShowProjectionInput.checked;
+      saveDeveloperSettings();
+      drawShotAnalysisOverlay();
+    });
     els.shotAnalysisOverlay.addEventListener("pointerdown", handleShotAnalysisLandmark);
     els.shotAnalysisVideo.addEventListener("loadedmetadata", drawShotAnalysisOverlay);
     els.shotAnalysisDownloadLogBtn.addEventListener("click", downloadShotAnalysisLog);
     els.shotAnalysisDownloadVideoBtn.addEventListener("click", downloadShotAnalysisVideo);
     els.shotDatasetDownloadBtn.addEventListener("click", downloadShotDatasetFiles);
+    els.shotSingleCaptureBtn.addEventListener("click", () => { void startSingleBallCapture(); });
+    els.shotTrackingExposure.addEventListener("change", () => {
+      developerSettings.trackingExposureUs = Math.round(clamp(els.shotTrackingExposure.value, 500, 2000, 1000));
+      saveDeveloperSettings();
+      renderShotAnalysisControls();
+    });
     els.shotDatasetStartBtn.addEventListener("click", () => { void startShotDatasetCapture(); });
     [els.shotDatasetRepetitions, els.shotDatasetInterval].forEach(input => {
       input.addEventListener("input", renderShotDatasetControls);
@@ -12660,7 +13046,7 @@
   const VISUAL_FIXTURE_NAMES = Object.freeze([
     "library", "run", "run-ball", "editor-graph", "add-node", "add-random", "add-repeat",
     "add-subdrill", "shot-intuitive", "shot-manual", "serve-intuitive",
-    "pose-calibration", "robot", "calibration", "skill-add", "skill-add-proposal", "skill-custom", "skill-custom-overview", "skill-quality-report",
+    "pose-calibration", "robot", "calibration", "shot-calibration", "skill-add", "skill-add-proposal", "skill-custom", "skill-custom-overview", "skill-quality-report",
     "skill-forehand-loop",
     "skill-forehand-loop-1", "skill-forehand-loop-2", "skill-forehand-loop-3", "skill-forehand-loop-4",
     "skill-forehand-loop-practice-1",
@@ -12675,6 +13061,8 @@
           ? els.addNodeDialog?.querySelector(".add-node-frame")
         : name === "pose-calibration"
           ? els.poseCalibrationDialog?.querySelector(".pose-calibration-frame")
+          : name === "shot-calibration"
+            ? els.shotAnalysisDialog?.querySelector(".shot-analysis-frame")
           : name === "calibration"
             ? els.calibrationDialog?.querySelector(".calibration-frame")
             : document.scrollingElement;
@@ -12840,6 +13228,40 @@
     } else if (name === "calibration") {
       navigateApp("robot", { push: false });
       openCalibrationWorkspace("guided");
+    } else if (name === "shot-calibration") {
+      const table = library.calibration?.table || { length:2.74, width:1.525, netHeight:.1525 };
+      const pose = {
+        alongM:0, distanceM:1.6, heightAboveTableM:.65,
+        yawDeg:0, downDeg:18, rollDeg:0, fovScale:1.1, netStringThicknessM:.0042,
+      };
+      developerSettings.enabled = true;
+      developerSettings.cameraSide = "left";
+      developerSettings.showCalibrationProjection = true;
+      shotAnalysisNativeCameraActive = true;
+      shotAnalysisNativeCameraId = "visual-fixture-camera";
+      shotAnalysisNativeVideoSize = { width:390, height:520 };
+      shotAnalysisNativeCameraInfo = { focalLengthsMm:[], physicalSizeMm:null };
+      developerSettings.cameraDistanceCm = 160;
+      developerSettings.cameraHeightAboveNetCm = 50;
+      developerSettings.cameraPitchDeg = 18;
+      const fixtureImage = { width:390, height:520 };
+      const landmarks = fittedCalibrationLandmarks(pose, fixtureImage, table);
+      developerSettings.calibration = {
+        landmarks,
+        homography:DeveloperShotAnalysis.tableHomography(landmarks, table, developerSettings.cameraSide),
+        method:"projected-model", pose,
+        quality:{ confidence:"high", score:.82, frameScores:[.81,.82,.83], captureSize:{width:4000,height:2250}, refinementSize:{width:2560,height:1440}, captureSource:"camera2-full-resolution-jpeg" },
+        colourModel:{ white:{median:[228,231,224]}, table:{median:[30,76,75]} },
+        netStringThicknessMm:4.2,
+        camera:{ cameraId:shotAnalysisNativeCameraId, width:390, height:520, horizontalFovDeg:78 },
+        cameraSide:developerSettings.cameraSide,
+        updatedAt:"2026-10-12T12:00:00.000Z",
+      };
+      document.body.dataset.visualFixture = name;
+      ensureShotAnalysisSession();
+      renderDeveloperSettings();
+      els.shotAnalysisDialog.showModal();
+      renderShotAnalysisControls();
     }
 
     document.body.dataset.visualFixture = name;
@@ -12858,6 +13280,421 @@
     }
     prepareVisualFixtureScroll(name);
     globalThis.__TTRS_VISUAL_FIXTURE_READY = name;
+  }
+
+  const AUTOMATION_FAST_HEAVY_CONDITIONS = Object.freeze([
+    Object.freeze({ id:"heavy-topspin-a", presetKey:"heavyTopspin" }),
+    Object.freeze({ id:"fast-deep-left-a", presetKey:"fastDeepForehand" }),
+    Object.freeze({ id:"fast-deep-right-a", presetKey:"fastDeepBackhand" }),
+    Object.freeze({ id:"heavy-topspin-b", presetKey:"heavyTopspin" }),
+    Object.freeze({ id:"fast-deep-left-b", presetKey:"fastDeepForehand" }),
+    Object.freeze({ id:"fast-deep-right-b", presetKey:"fastDeepBackhand" }),
+    Object.freeze({ id:"topspin-left", presetKey:"topspinForehand" }),
+    Object.freeze({ id:"topspin-right", presetKey:"topspinBackhand" }),
+    Object.freeze({ id:"deep-underspin", presetKey:"deepBackspinCenter" }),
+    Object.freeze({ id:"medium-no-spin", presetKey:"noSpinCenter" }),
+  ]);
+
+  let autoCalibrationRequestRunning=false,lastCameraCalibrationError=null;
+  function automationStartAutoCalibration(options={}){
+    if(autoCalibrationRequestRunning||shotAnalysisCalibrationRunning)throw new Error('Camera calibration is already running');
+    if(shotAnalysisRecordingBusy()||shotDatasetCaptureRunning)throw new Error('Stop recording or dataset capture before calibrating');
+    globalThis.NativeApp?.enterShotAnalysisLandscape?.();
+    autoCalibrationRequestRunning=true;lastCameraCalibrationError=null;
+    void (async()=>{
+      if(!shotAnalysisCameraOn())await startShotAnalysisCamera(String(options.cameraId||''));
+      await autoCalibrateShotAnalysis();
+    })().catch(error=>{lastCameraCalibrationError=error.message;}).finally(()=>{autoCalibrationRequestRunning=false;});
+    return {accepted:true};
+  }
+
+  function automationStatus() {
+    const recentBallEvents = (shotAnalysisSession?.events || [])
+      .filter(event => event.type === "robot-ball-event")
+      .slice(-12)
+      .map(event => ({ epochMs:event.epochMs, monotonicMs:event.monotonicMs, detail:event.detail }));
+    return {
+      buildId:globalThis.__TTRS_BUILD_ID || null,
+      calibration:{running:autoCalibrationRequestRunning||shotAnalysisCalibrationRunning,error:lastCameraCalibrationError,
+        message:els.shotCalibrationProgressTitle?.textContent||'',fraction:Number(els.shotCalibrationProgressBar?.value||0),
+        result:developerSettings.calibration?{updatedAt:developerSettings.calibration.updatedAt,pose:developerSettings.calibration.pose,quality:developerSettings.calibration.quality}:null},
+      sessionId:shotAnalysisSession?.id || null,
+      captureStarting:shotDatasetCaptureStarting,
+      captureRunning:shotDatasetCaptureRunning,
+      playbackRunning,
+      delivered:shotDatasetDelivered,
+      dataset:safeAnalysisValue(shotAnalysisSession?.dataset || null),
+      video:safeAnalysisValue(shotAnalysisSession?.video || null),
+      images:shotAnalysisImages.map(({ blob, ...metadata }) => safeAnalysisValue(metadata)),
+      recentBallEvents:safeAnalysisValue(recentBallEvents),
+      robot:safeAnalysisValue(robot?.snapshot?.() || null),
+      nativeCamera:nativeJson("getNativeCameraState"),
+      nativeAudio:nativeJson("getNativeAudioState"),
+    };
+  }
+
+  async function automationConnectRobot() {
+    if (!robot) throw new Error("Robot controller is unavailable.");
+    if (!robot.connected || !robot.authenticated) await robot.connect({ headless:true });
+    armRobotIdleStop();
+    noteRobotUse();
+    return safeAnalysisValue(robot.snapshot());
+  }
+
+  async function automationStartDataset(options = {}) {
+    if (shotDatasetCaptureRunning || shotDatasetCaptureStarting) throw new Error("A dataset capture is already active.");
+    await automationConnectRobot();
+    developerSettings.enabled = true;
+    developerSettings.captureAudio = options.captureAudio !== false;
+    developerSettings.retainLogs = true;
+    developerSettings.retainVideo = true;
+    developerSettings.retainImages = true;
+    developerSettings.trackingExposureUs = Math.round(clamp(finite(options.exposureUs, developerSettings.trackingExposureUs), 500, 2000) / 100) * 100;
+    saveDeveloperSettings();
+    const profile = options.profile === "balanced" ? "balanced" : "fast-heavy";
+    shotDatasetAutomationConfig = {
+      profile,
+      repetitions:Math.round(clamp(finite(options.repetitions, 20), 1, 20)),
+      intervalSeconds:Math.round(clamp(finite(options.intervalSeconds, 1.25), .7, 2) * 100) / 100,
+      conditions:profile === "balanced" ? DATASET_SHOT_CONDITIONS : AUTOMATION_FAST_HEAVY_CONDITIONS,
+      requestedAt:new Date().toISOString(),
+    };
+    void startShotDatasetCapture();
+    return { accepted:true, config:safeAnalysisValue(shotDatasetAutomationConfig) };
+  }
+
+  async function automationStopDataset(reason = "automation-stop") {
+    if (!shotDatasetCaptureRunning && !shotDatasetCaptureStarting) return automationStatus();
+    shotDatasetRequestedFinishReason = String(reason || "automation-stop");
+    await stopPlayback();
+    await shotDatasetFinalizeAction?.(shotDatasetRequestedFinishReason);
+    if (shotDatasetFinalizePromise) await shotDatasetFinalizePromise;
+    return automationStatus();
+  }
+
+  let cameraSweepOperation = null;
+  let calibrationCaptureOperation = null;
+
+  function calibrationCaptureStatus(operationId = "") {
+    const operation = calibrationCaptureOperation;
+    if (!operation || (operationId && operation.id !== operationId)) return { operationId:operationId || null, status:"unknown" };
+    return safeAnalysisValue({ operationId:operation.id, status:operation.status, phase:operation.phase,
+      completed:operation.captures.length, total:operation.plan.length, captures:operation.captures,
+      error:operation.error || null, cancelRequested:operation.cancelRequested, startedAt:operation.startedAt, updatedAt:operation.updatedAt,
+      timeBudgetMs:operation.timeBudgetMs, captureBudgetMs:operation.captureBudgetMs, actualDurationMs:operation.actualDurationMs,
+      incompleteReason:operation.incompleteReason || null, cleanupErrors:operation.cleanupErrors || [], motion:operation.motion || null, motionSourceName:operation.motionSourceName || null, exposureSelection:operation.exposureSelection || null });
+  }
+
+  function cancelCalibrationCapture(operationId) {
+    const operation = calibrationCaptureOperation;
+    if (!operation || operation.id !== String(operationId || "") || operation.status !== "running") return { accepted:false };
+    operation.cancelRequested = true;
+    operation.updatedAt = new Date().toISOString();
+    if (operation.activeRequestId) try { globalThis.NativeApp?.cancelNativeCalibrationStill?.(operation.activeRequestId); } catch (_) {}
+    return { accepted:true, operationId:operation.id };
+  }
+
+  function startCalibrationCapture(options = {}) {
+    if (calibrationCaptureOperation?.status === "running" || cameraSweepOperation?.status === "running") throw new Error("A camera experiment is already active.");
+    if (!isNativeAndroidHost() || typeof globalThis.NativeApp?.captureNativeCalibrationStill !== "function") throw new Error("This Android build does not expose exact-metadata calibration still capture.");
+    if (shotDatasetCaptureRunning || shotDatasetCaptureStarting || shotSingleCaptureRunning) throw new Error("A robot dataset or shot capture is active.");
+    const mode = options.mode === "bracket" ? "bracket" : "probe";
+    const timeBudgetMs = Math.round(clamp(finite(options.timeBudgetMs, 12000), 4000, 30000));
+    const repeatCount = timeBudgetMs < 12000 ? 2 : 3;
+    const exposureUs = mode === "probe" ? [100_000] : Array.from({ length:repeatCount }, () => [25_000, 100_000, 250_000]).flat();
+    const plan = exposureUs.map((value, index) => ({ index, exposureTimeNs:value * 1000, iso:100 }));
+    const id = String(options.operationId || ("calibration-capture-" + Date.now())).replace(/[^A-Za-z0-9._-]/g, "_");
+    const operation = calibrationCaptureOperation = { id, mode, plan, captures:[], status:"running", phase:"starting", cancelRequested:false, activeRequestId:"", error:null, startedAt:new Date().toISOString(), updatedAt:new Date().toISOString() };
+    operation.promise = (async () => {
+      let startedHere = false;
+      let initialState = null;
+      let terminalStatus = "error";
+      let motionStarted = false;
+      operation.timeBudgetMs = timeBudgetMs;
+      operation.captureBudgetMs = timeBudgetMs * .45;
+      operation.cleanupErrors = [];
+      const began = performance.now();
+      const hardDeadline = setTimeout(() => {
+        operation.incompleteReason = "hard-deadline";
+        cancelCalibrationCapture(id);
+      }, timeBudgetMs + 8000);
+      try {
+        initialState = nativeJson("getNativeCameraState") || {};
+        if (initialState.recording || initialState.profile === "camera-settings-sweep") throw new Error("Stop the active recording or sweep profile before calibration.");
+        if (initialState.cameraOpen && options.cameraId != null && String(initialState.cameraId) !== String(options.cameraId)) throw new Error("The open camera does not match the requested calibration camera.");
+        if (!initialState.cameraOpen) {
+          const metadata = nativeJson("getCameraMetadata") || {};
+          const back = (metadata.cameras || []).find(camera => camera.lensFacing === "back");
+          const cameraId = String(options.cameraId ?? back?.cameraId ?? "");
+          operation.phase = "opening-camera";
+          await nativeCameraCommand("startNativeCamera", "camera-started", cameraId, false);
+          startedHere = true;
+        }
+        if (operation.cancelRequested) throw Object.assign(new Error("Calibration capture canceled."), { name:"AbortError" });
+        operation.phase = "metering-focus";
+        if (initialState.profile === "tracking-locked") await nativeCameraCommand("setNativeTrackingProfile", "camera-profile-applied", false, initialState.trackingExposureTimeNs / 1000);
+        await nativeCameraCommand("setNativeCalibrationProfile", "camera-profile-applied", false);
+        await new Promise(resolve => setTimeout(resolve, 400));
+        await nativeCameraCommand("setNativeCalibrationProfile", "camera-profile-applied", true);
+        const metered = nativeJson("getNativeCameraState")?.appliedSettings || {};
+        const focusDistanceDiopters = options.focusDistanceDiopters!=null&&Number.isFinite(Number(options.focusDistanceDiopters))?Math.max(0,Number(options.focusDistanceDiopters)):(metered.focusDistanceDiopters != null && Number.isFinite(Number(metered.focusDistanceDiopters)) ? Number(metered.focusDistanceDiopters) : null);
+        if (focusDistanceDiopters == null) throw new Error("No measured focus distance was reported after table-scene metering.");
+        if (mode === "bracket") {
+          const cameraInfo = (nativeJson("getCameraMetadata")?.cameras || []).find(camera => String(camera.cameraId) === String(nativeJson("getNativeCameraState")?.cameraId));
+          const isoRange = cameraInfo?.sensitivityIsoRange;
+          const shutterRange = cameraInfo?.exposureTimeRangeNs;
+          const meteredProduct = Number(metered.exposureTimeNs) * Number(metered.iso);
+          if (!isoRange || !shutterRange || !(meteredProduct > 0)) throw new Error("Metered exposure and camera ranges are required for a calibration bracket.");
+          const maxExposure = Math.min(250_000_000, shutterRange.upper);
+          const candidates = [...new Set([isoRange.lower,100,200,400].map(iso => Math.round(clamp(iso,isoRange.lower,isoRange.upper))))].sort((a,b) => a-b);
+          const iso = candidates.find(value => meteredProduct / value <= maxExposure) ?? candidates.at(-1);
+          const middle = clamp(meteredProduct / iso, shutterRange.lower, maxExposure);
+          const exposures = [...new Set([middle/4,middle,middle*4].map(value => {
+            const bounded = clamp(value,shutterRange.lower,maxExposure);
+            const rounded = bounded >= 10_000_000 ? Math.round(bounded / 10_000_000) * 10_000_000 : Math.round(bounded);
+            return Math.round(clamp(rounded,shutterRange.lower,maxExposure));
+          }))];
+          if (exposures.length < 2) throw new Error("Camera range cannot provide distinct bracket exposures.");
+          operation.exposureCount = exposures.length;
+          operation.exposureSelection = { meteredExposureNs:metered.exposureTimeNs, meteredIso:metered.iso, selectedIso:iso, exposuresNs:exposures };
+          operation.plan.splice(0,operation.plan.length,...Array.from({length:repeatCount},() => exposures).flat().map((exposureTimeNs,index) => ({index,exposureTimeNs,iso})));
+        }
+        if (nativeMotionCaptureActive) throw new Error("Another sensor capture is active.");
+        const motionStart = nativeJson("startMotionCapture", id);
+        if (!motionStart || motionStart.error) throw new Error(motionStart?.error || "IMU capture unavailable.");
+        motionStarted = true;
+        nativeMotionCaptureActive = true;
+        const captureBegan = performance.now();
+        let groupStarted = captureBegan;
+        let groupLatencyMs = 0;
+        for (const item of operation.plan) {
+          // Stop only between complete exposure groups; retain incomplete groups on hard cancel.
+          if (mode === "bracket" && item.index % operation.exposureCount === 0) {
+            if (item.index && performance.now() - captureBegan + groupLatencyMs > operation.captureBudgetMs) {
+              operation.incompleteReason = "capture-budget-insufficient-for-next-complete-group";
+              break;
+            }
+            groupStarted = performance.now();
+          }
+          if (operation.cancelRequested) throw Object.assign(new Error("Calibration capture canceled."), { name:"AbortError" });
+          operation.phase = "still-" + (item.index + 1) + "-of-" + operation.plan.length;
+          operation.updatedAt = new Date().toISOString();
+          const captureId = id + "-" + mode + "-" + String(item.index + 1).padStart(2, "0");
+          const pending = nativeCameraCommand("captureNativeCalibrationStill", "still-captured", captureId, JSON.stringify({ ...item, focusDistanceDiopters }));
+          operation.activeRequestId = activeNativeCalibrationRequestId;
+          const detail = await pending;
+          operation.activeRequestId = "";
+          if (!detail?.imageTimestampNs || !detail?.appliedSettings?.sensorTimestampNs) throw new Error("Still JPEG did not return matched image and CaptureResult timestamps.");
+          const applied = detail.appliedSettings;
+          const exposureApplied = Number(applied.exposureTimeNs);
+          const isoApplied = Number(applied.iso);
+          const focusApplied = Number(applied.focusDistanceDiopters);
+          const matchedTimestamp = detail.imageTimestampNs === applied.sensorTimestampNs;
+          const controlsApplied = [applied.exposureTimeNs, applied.iso, applied.focusDistanceDiopters].every(value => value != null && Number.isFinite(Number(value)))
+            && Math.abs(exposureApplied - item.exposureTimeNs) <= Math.max(100_000, item.exposureTimeNs * .08)
+            && Math.abs(isoApplied - item.iso) <= 10
+            && Math.abs(focusApplied - focusDistanceDiopters) <= Math.max(.05, focusDistanceDiopters * .05);
+          operation.captures.push({ captureId, sourceName:detail.sourceName, width:detail.width, height:detail.height, bytes:detail.bytes,
+            imageTimestampNs:detail.imageTimestampNs, sensorTimestampNs:applied.sensorTimestampNs,
+            requestedExposureTimeNs:item.exposureTimeNs, appliedExposureTimeNs:exposureApplied,
+            requestedIso:item.iso, appliedIso:isoApplied, requestedFocusDistanceDiopters:focusDistanceDiopters,
+            appliedFocusDistanceDiopters:applied.focusDistanceDiopters, appliedSettings:applied,
+            matchedTimestamp, controlsApplied });
+          operation.updatedAt = new Date().toISOString();
+          if (mode === "bracket" && item.index % operation.exposureCount === operation.exposureCount - 1) groupLatencyMs = performance.now() - groupStarted;
+          if (!matchedTimestamp) throw new Error("Still JPEG and capture-result timestamps did not match exactly.");
+          if (!controlsApplied) throw new Error("Camera did not apply the requested shutter, ISO, or focus value; the captured evidence was retained.");
+        }
+        if (operation.cancelRequested) throw Object.assign(new Error("Calibration capture canceled."), { name:"AbortError" });
+        terminalStatus = operation.captures.length === operation.plan.length ? "complete" : "incomplete";
+        operation.phase = "finalizing";
+      } catch (error) {
+        operation.error = String(error?.message || error);
+        terminalStatus = operation.incompleteReason === "hard-deadline" ? "incomplete" : error?.name === "AbortError" || operation.cancelRequested ? "canceled" : "error";
+        operation.phase = "finalizing";
+      } finally {
+        operation.activeRequestId = "";
+        clearTimeout(hardDeadline);
+        if (motionStarted) {
+          try {
+            const batch = nativeJson("stopMotionCapture");
+            if (!batch || batch.error) throw new Error(batch?.error || "IMU results unavailable.");
+            operation.motion = { ...CameraExtrinsicCalibration.motionStability(batch.samples || []), droppedSamples:batch.droppedSamples || 0 };
+            const stored = nativeJson("storeDeveloperText", id + "-motion.json", JSON.stringify(batch));
+            if (!stored?.sourceName || stored.error) throw new Error(stored?.error || "Could not retain IMU samples.");
+            operation.motionSourceName = stored.sourceName;
+            if (terminalStatus === "complete" && !operation.motion.stable) {
+              terminalStatus = "incomplete";
+              operation.incompleteReason = operation.motion.gyroSamples < 4 ? "imu-unavailable" : "imu-motion-detected";
+            }
+          } catch (error) { operation.cleanupErrors.push(String(error?.message || error)); }
+          finally { nativeMotionCaptureActive = false; }
+        }
+        try {
+          await nativeCameraCommand("setNativeCalibrationProfile", "camera-profile-applied", initialState?.profile === "calibration-locked");
+          if (initialState?.profile === "tracking-locked") await nativeCameraCommand("setNativeTrackingProfile", "camera-profile-applied", true, initialState.trackingExposureTimeNs / 1000);
+        } catch (error) { operation.cleanupErrors.push(String(error?.message || error)); }
+        if (startedHere) try { await nativeCameraCommand("stopNativeCamera", ["camera-stopped", "camera-suspended"]); } catch (error) { operation.cleanupErrors.push(String(error?.message || error)); }
+        if (operation.cleanupErrors.length) terminalStatus = "error";
+        operation.actualDurationMs = performance.now() - began;
+        operation.status = terminalStatus;
+        operation.phase = terminalStatus;
+        operation.updatedAt = new Date().toISOString();
+      }
+    })();
+    return { accepted:true, operationId:id, status:operation.status, mode, plannedCaptures:plan.length };
+  }
+
+  function automationCameraSweepStatus(operationId = "") {
+    const operation = cameraSweepOperation;
+    if (!operation || (operationId && operation.id !== operationId)) return { operationId:operationId || null, status:"unknown" };
+    return safeAnalysisValue({ operationId:operation.id, status:operation.status, phase:operation.phase,
+      startedAt:operation.startedAt, updatedAt:operation.updatedAt, result:operation.result || null,
+      error:operation.error || null, cancelRequested:operation.cancelRequested });
+  }
+
+  function automationCancelCameraSweep(operationId) {
+    const operation = cameraSweepOperation;
+    if (!operation || operation.id !== String(operationId || "")) return { accepted:false, reason:"unknown-operation" };
+    if (["complete", "error", "canceled"].includes(operation.status)) return { accepted:false, reason:"terminal", status:operation.status };
+    operation.cancelRequested = true;
+    operation.updatedAt = new Date().toISOString();
+    operation.cancelWake?.();
+    return { accepted:true, operationId:operation.id };
+  }
+
+  function automationStartCameraSweepCase(options = {}) {
+    if (cameraSweepOperation && !["complete", "error", "canceled"].includes(cameraSweepOperation.status)) {
+      throw new Error("A camera sweep operation is already active.");
+    }
+    if (calibrationCaptureOperation?.status === "running") throw new Error("A calibration capture operation is already active.");
+    const id = String(options.operationId || `camera-operation-${Date.now()}`).replace(/[^A-Za-z0-9._-]/g, "_");
+    globalThis.NativeApp?.enterShotAnalysisLandscape?.();
+    const operation = cameraSweepOperation = { id, status:"running", phase:"starting", startedAt:new Date().toISOString(), updatedAt:new Date().toISOString(), cancelRequested:false, result:null, error:null, cancelWake:null };
+    operation.promise = automationExecuteCameraSweepCase(options, operation).then(result => {
+      operation.result = result;
+      operation.status = result.status === "canceled" ? "canceled" : result.status === "complete" ? "complete" : "error";
+      operation.phase = operation.status;
+      operation.updatedAt = new Date().toISOString();
+    }).catch(error => {
+      operation.error = String(error?.message || error);
+      operation.status = "error";
+      operation.phase = "error";
+      operation.updatedAt = new Date().toISOString();
+    });
+    return { accepted:true, operationId:id, status:operation.status };
+  }
+
+  async function automationRunCameraSweepCase(options = {}) {
+    const accepted = automationStartCameraSweepCase(options);
+    await cameraSweepOperation.promise;
+    return automationCameraSweepStatus(accepted.operationId);
+  }
+
+  async function automationExecuteCameraSweepCase(options = {}, operation = null) {
+    if (shotDatasetCaptureRunning || shotDatasetCaptureStarting || shotSingleCaptureRunning) {
+      throw new Error("Another camera experiment is active.");
+    }
+    if (!isNativeAndroidHost() || typeof globalThis.NativeApp?.configureNativeCameraSweep !== "function") {
+      throw new Error("This Android build does not expose the Camera2 sweep API.");
+    }
+    const captureId = String(options.captureId || `camera-sweep-${Date.now()}`).replace(/[^A-Za-z0-9._-]/g, "_");
+    const cameraId = String(options.cameraId ?? "");
+    const durationMs = Math.round(clamp(finite(options.durationMs, 1800), 500, 15000));
+    const settleMs = Math.round(clamp(finite(options.settleMs, 900), 100, 10000));
+    const configuration = {
+      enabled:true,
+      highSpeed:Boolean(options.highSpeed),
+      manual:Boolean(options.manual),
+      width:Math.round(clamp(finite(options.width, 1920), 176, 7680)),
+      height:Math.round(clamp(finite(options.height, 1080), 144, 4320)),
+      fps:Math.round(clamp(finite(options.fps, options.highSpeed ? 120 : 30), 1, 1000)),
+      aeCompensation:Number.isFinite(Number(options.aeCompensation)) ? Math.round(Number(options.aeCompensation)) : null,
+      exposureTimeUs:Number.isFinite(Number(options.exposureTimeUs)) ? Math.round(Number(options.exposureTimeUs)) : null,
+      iso:Number.isFinite(Number(options.iso)) ? Math.round(Number(options.iso)) : null,
+      focusDistanceDiopters:options.focusDistanceDiopters!=null&&Number.isFinite(Number(options.focusDistanceDiopters))?Math.max(0,Number(options.focusDistanceDiopters)):null,
+    };
+    let record = {
+      schema:"table-tennis-robot-studio/camera-settings-sweep-case/v1",
+      captureId,
+      requestedAt:new Date().toISOString(),
+      requested:{ cameraId, durationMs, settleMs, captureAudio:Boolean(options.captureAudio), ...configuration },
+      cameraMetadata:nativeJson("getCameraMetadata"),
+    };
+    const checkCanceled = () => {
+      if (operation?.cancelRequested) {
+        const error = new Error("Camera sweep operation canceled.");
+        error.name = "AbortError";
+        throw error;
+      }
+    };
+    const pause = ms => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { operation && (operation.cancelWake = null); resolve(); }, ms);
+      if (operation) operation.cancelWake = () => { clearTimeout(timer); operation.cancelWake = null; reject(Object.assign(new Error("Camera sweep operation canceled."), { name:"AbortError" })); };
+    });
+    try {
+      checkCanceled();
+      if (operation) { operation.phase = "configuring"; operation.updatedAt = new Date().toISOString(); }
+      if (shotAnalysisCameraOn()) await stopShotAnalysisCamera();
+      const configured = nativeJson("configureNativeCameraSweep", JSON.stringify(configuration));
+      if (!configured || configured.error) throw new Error(configured?.error || "Camera sweep configuration failed.");
+      record.configured = configured;
+      record.cameraStarted = await nativeCameraCommand("startNativeCamera", "camera-started", cameraId, Boolean(options.captureAudio));
+      checkCanceled();
+      if (operation) { operation.phase = "settling"; operation.updatedAt = new Date().toISOString(); }
+      await pause(settleMs);
+      checkCanceled();
+      record.previewState = nativeJson("getNativeCameraState");
+      record.recordingStarted = await nativeCameraCommand("startNativeRecording", "recording-started", captureId);
+      if (operation) { operation.phase = "recording"; operation.updatedAt = new Date().toISOString(); }
+      await pause(durationMs);
+      checkCanceled();
+      record.recordingState = nativeJson("getNativeCameraState");
+      record.recordingStopped = await nativeCameraCommand("stopNativeRecording", "recording-stopped");
+      record.frameMetadata = nativeJson("drainNativeFrameMetadata");
+      record.finishedAt = new Date().toISOString();
+      record.status = "complete";
+    } catch (error) {
+      record.status = error?.name === "AbortError" ? "canceled" : "error";
+      record.error = String(error?.message || error);
+      try {
+        const state = nativeJson("getNativeCameraState");
+        if (state?.recording) await nativeCameraCommand("stopNativeRecording", "recording-stopped");
+        record.frameMetadata ||= nativeJson("drainNativeFrameMetadata");
+      } catch (_) {}
+    } finally {
+      try {
+        if (nativeJson("getNativeCameraState")?.cameraOpen) {
+          await nativeCameraCommand("stopNativeCamera", ["camera-stopped", "camera-suspended"]);
+        }
+      } catch (_) {}
+      try { nativeJson("configureNativeCameraSweep", JSON.stringify({ enabled:false })); } catch (_) {}
+      const stored = nativeJson("storeDeveloperText", `${captureId}.json`, JSON.stringify(record, null, 2));
+      record.stored = stored;
+    }
+    return safeAnalysisValue({
+      captureId,
+      status:record.status,
+      error:record.error || null,
+      requested:record.requested,
+      configured:record.configured || null,
+      previewState:record.previewState || null,
+      recordingStarted:record.recordingStarted || null,
+      recordingState:record.recordingState || null,
+      recordingStopped:record.recordingStopped || null,
+      stored:record.stored || null,
+      frameCount:record.frameMetadata?.frames?.length || 0,
+      status:record.status,
+    });
+  }
+
+  function automationStoreSessionLog() {
+    if (!shotAnalysisSession) throw new Error("There is no shot-analysis session to store.");
+    const filename = `${shotAnalysisSession.id}.json`;
+    if (typeof globalThis.NativeApp?.storeDeveloperText !== "function") {
+      throw new Error("This Android build does not expose direct developer artifact storage.");
+    }
+    return globalThis.NativeApp.storeDeveloperText(filename, JSON.stringify(shotAnalysisLogObject(), null, 2));
   }
 
   globalThis.TableTennisRobotStudio = {
@@ -12893,6 +13730,22 @@
     uniqueDrillName,
     makeId,
     robot,
+    automation:Object.freeze({
+      startAutoCalibration:automationStartAutoCalibration,
+      status:automationStatus,
+      connectRobot:automationConnectRobot,
+      startDataset:automationStartDataset,
+      stopDataset:automationStopDataset,
+      runCameraSweepCase:automationRunCameraSweepCase,
+      startCameraSweepCase:automationStartCameraSweepCase,
+      cameraSweepStatus:automationCameraSweepStatus,
+      cancelCameraSweep:automationCancelCameraSweep,
+      startCalibrationCapture,
+      calibrationCaptureStatus,
+      cancelCalibrationCapture,
+      storeSessionLog:automationStoreSessionLog,
+      sessionLog:() => shotAnalysisLogObject(),
+    }),
     protocol: Protocol,
     requestRobotConnection,
     stopPlayback,
@@ -12980,6 +13833,7 @@
       ["shot variation", ShotVariation],
       ["table bounce", TableBounce],
       ["adaptive timing", AdaptiveTiming],
+      ["camera extrinsic calibration", CameraExtrinsicCalibration],
       ["developer shot analysis", DeveloperShotAnalysis],
     ].filter(([, value]) => !value).map(([name]) => name);
     if (missingRuntimeModules.length) {

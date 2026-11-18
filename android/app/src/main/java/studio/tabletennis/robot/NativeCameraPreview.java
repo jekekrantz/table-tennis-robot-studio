@@ -12,9 +12,15 @@ import android.widget.FrameLayout;
 final class NativeCameraPreview extends FrameLayout {
     private final SurfaceView surfaceView;
     private final NativeCameraOverlayView overlayView;
+    private final boolean fitInside;
 
     NativeCameraPreview(Context context) {
+        this(context, false);
+    }
+
+    NativeCameraPreview(Context context, boolean fitInside) {
         super(context);
+        this.fitInside = fitInside;
         setClipChildren(true);
         setBackgroundColor(Color.BLACK);
         setVisibility(View.GONE);
@@ -48,16 +54,16 @@ final class NativeCameraPreview extends FrameLayout {
 
     void fitSurface(Size sourceSize) {
         if (sourceSize == null || getWidth() <= 0 || getHeight() <= 0) return;
-        double scale = Math.max(
-                (double) getWidth() / sourceSize.getWidth(),
-                (double) getHeight() / sourceSize.getHeight()
-        );
+        double horizontal = (double) getWidth() / sourceSize.getWidth();
+        double vertical = (double) getHeight() / sourceSize.getHeight();
+        double scale = fitInside ? Math.min(horizontal, vertical) : Math.max(horizontal, vertical);
         int width = Math.max(1, (int) Math.ceil(sourceSize.getWidth() * scale));
         int height = Math.max(1, (int) Math.ceil(sourceSize.getHeight() * scale));
         LayoutParams params = new LayoutParams(width, height);
         params.leftMargin = (getWidth() - width) / 2;
         params.topMargin = (getHeight() - height) / 2;
         surfaceView.setLayoutParams(params);
+        if (fitInside) overlayView.setLayoutParams(new LayoutParams(params));
     }
 
     void setGuide(String dataUrl) {

@@ -1,5 +1,6 @@
 package studio.tabletennis.robot;
 
+import android.annotation.SuppressLint;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -18,6 +19,7 @@ import android.bluetooth.le.ScanFilter;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.pm.PackageManager;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -33,6 +35,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
+@SuppressLint("MissingPermission") // Every public operation gates on hasPermissions(); callbacks can still race revocation.
 final class NativeBluetoothManager {
     static final int PERMISSION_REQUEST = 1002;
     private static final UUID ADVERTISEMENT_UUID = UUID.fromString("0000feff-0000-1000-8000-00805f9b34fb");
@@ -52,6 +55,9 @@ final class NativeBluetoothManager {
     private String pendingWriteRequestId;
     private boolean disconnectRequested;
     private Runnable pendingPermissionAction;
+    private boolean headlessScan;
+    private static final String PREFS = "nova_ble";
+    private static final String PREF_DEVICE_ADDRESS = "last_device_address";
 
     NativeBluetoothManager(Activity activity, WebView webView) {
         this.activity = activity;
@@ -64,17 +70,25 @@ final class NativeBluetoothManager {
     }
 
     void connect() {
+        connect(false);
+    }
+
+    void connectSaved() {
+        connect(true);
+    }
+
+    private void connect(boolean headless) {
         activity.runOnUiThread(() -> {
             if (!isSupported()) {
                 emit(error("connect", "Bluetooth Low Energy is unavailable on this device."));
                 return;
             }
             if (!hasPermissions()) {
-                pendingPermissionAction = this::startScan;
+                pendingPermissionAction = () -> startScan(headless);
                 activity.requestPermissions(requiredPermissions(), PERMISSION_REQUEST);
                 return;
             }
-            startScan();
+            startScan(headless);
         });
     }
 
@@ -95,7 +109,7 @@ final class NativeBluetoothManager {
     }
 
     @SuppressWarnings("MissingPermission")
-    private void startScan() {
+    private void startScan(boolean headless) {
         BluetoothManager manager = activity.getSystemService(BluetoothManager.class);
         BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
         if (adapter == null || !adapter.isEnabled()) {
@@ -108,6 +122,7 @@ final class NativeBluetoothManager {
             return;
         }
         disconnectRequested = false;
+        headlessScan = headless;
         scanResults.clear();
         List<ScanFilter> filters = new ArrayList<>();
         filters.add(new ScanFilter.Builder().setServiceUuid(new ParcelUuid(ADVERTISEMENT_UUID)).build());
@@ -139,6 +154,24 @@ final class NativeBluetoothManager {
             return;
         }
         List<BluetoothDevice> devices = new ArrayList<>(scanResults.values());
+        if (headlessScan) {
+            String savedAddress = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE)
+                    .getString(PREF_DEVICE_ADDRESS, "");
+            for (BluetoothDevice device : devices) {
+                if (!savedAddress.isEmpty() && savedAddress.equalsIgnoreCase(device.getAddress())) {
+                    connectDevice(device);
+                    return;
+                }
+            }
+            if (devices.size() == 1) {
+                connectDevice(devices.get(0));
+                return;
+            }
+            emit(error("connect", savedAddress.isEmpty()
+                    ? "Headless Nova connection needs one prior device selection."
+                    : "The previously selected Nova was not found nearby."));
+            return;
+        }
         if (devices.size() == 1) {
             connectDevice(devices.get(0));
             return;
@@ -226,6 +259,8 @@ final class NativeBluetoothManager {
             try {
                 put(detail, "name", activeGatt.getDevice().getName());
                 put(detail, "id", activeGatt.getDevice().getAddress());
+                activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE).edit()
+                        .putString(PREF_DEVICE_ADDRESS, activeGatt.getDevice().getAddress()).apply();
             } catch (SecurityException ignored) {}
             emit(detail);
         }
