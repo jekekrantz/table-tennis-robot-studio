@@ -10,6 +10,7 @@ tasks.register("syncWebAssets", Sync) {
         include "styles.css"
         include "runtime.bundle.js"
         include "BUILD_ID"
+        include "vendor/SCIPY-LICENSE.txt"
     }
     into(new File(webAssets, "www"))
 }
@@ -56,6 +57,7 @@ tasks.named("preBuild").configure {
 }
 
 dependencies {
+    implementation "org.opencv:opencv:4.10.0"
     implementation "androidx.core:core:1.17.0"
     implementation "androidx.webkit:webkit:1.14.0"
 }

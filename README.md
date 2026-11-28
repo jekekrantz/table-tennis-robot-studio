@@ -322,7 +322,15 @@ events, active modeled shots and video-frame timestamps; supports guided table
 landmarks, a table-plane homography, background/still capture, downloads, and
 independent opt-in browser retention for logs, video/audio and images. A finite
 balanced protocol records ten trajectory conditions with exact command metadata,
-automatic pre/post-roll, and a replay manifest. It does not yet estimate a
+automatic pre/post-roll, and a replay manifest. Camera-to-table calibration can
+also be fitted automatically from stable frames using direct table/net projection,
+oriented gradients, estimated line/table colours, robust losses and a coarse-to-fine
+image pyramid. The final projection and estimated net-string thickness remain
+visible for inspection. Three matched full-resolution Camera2 stills are captured
+under locked focus/exposure/white balance; coarse fitting remains downsampled and
+only the final narrow refinement uses higher resolution. Saved extrinsics are
+invalidated if the applied lens/crop/zoom/stabilization configuration changes.
+It does not yet estimate a
 player's shot or change robot commands. See
 `docs/developer-shot-analysis.md`.
 

@@ -17,3 +17,4 @@ dependencyResolutionManagement {
 rootProject.name = "Table Tennis Robot Studio"
 include(":app")
 
+include(":monitor-calibration")

@@ -410,6 +410,7 @@
   let runPreviewPointerStart = null;
   let pendingRobotAction = null;
   let pendingRobotReason = "";
+  let robotConnectAttempt = null;
   let robotIdleTimer = null;
   let robotLastUseAt = Date.now();
   let robotIdleDisconnecting = false;
@@ -494,6 +495,27 @@
       nativeCameraRequests.delete(detail.requestId);
       if (detail.type === "error") pending.reject(new Error(detail.message || "Native camera error"));
       else pending.resolve(detail);
+    }
+    if (["camera-disconnected", "camera-suspended", "standalone-audio-interrupted"].includes(detail?.type)) {
+      const run = drillRecordingRun;
+      if (run && (run.ownsCamera || run.standaloneAudio || detail.type === "standalone-audio-interrupted")) {
+        if (detail.type !== "standalone-audio-interrupted") {
+          for (const request of nativeCameraRequests.values()) request.reject(new Error("The camera was interrupted."));
+          nativeCameraRequests.clear();
+        }
+        run.interruption = detail;
+        run.endReason = detail.type;
+        run.manifest.error ||= detail.recordingError || "Android interrupted capture.";
+        if (run.manifest.captureOnly) void automationStopDrillRecording();
+        else void stopPlayback();
+        return;
+      }
+      if (drillPreview && detail.type !== "standalone-audio-interrupted") {
+        for (const request of nativeCameraRequests.values()) request.reject(new Error("The camera was interrupted."));
+        nativeCameraRequests.clear();
+        $("drillCameraPreviewStatus").textContent = "Camera interrupted. Close and reopen the preview.";
+        return;
+      }
     }
     if (detail?.type === "camera-disconnected" || detail?.type === "camera-suspended") {
       const interruptionError = new Error(detail.type === "camera-suspended" ? "Camera was paused by Android." : "Camera disconnected.");
@@ -2697,6 +2719,544 @@
     }
   }
 
+  const DRILL_RECORDING_CONFIG_KEY = "ttrs-drill-recording-config-v1";
+  const DRILL_RECORDING_LAST_KEY = "ttrs-drill-recording-last-v1";
+  const DRILL_RECORDING_STREAMS = ["video", "audio", "shots", "imu", "photo"];
+  const NATIVE_MOTION_SAMPLE_LAYOUT = [
+    "sensorType", "sensorTimestampNs", "receivedElapsedRealtimeNs", "receivedEpochMs", "accuracy",
+    "value0", "value1", "value2", "value3", "value4", "value5",
+  ];
+  const REQUIRED_IMU_SENSORS = ["android.sensor.accelerometer", "android.sensor.gyroscope"];
+  const DRILL_RECORDING_PROFILES = {
+    "720p240": { width:1280, height:720, fps:240, highSpeed:true },
+    "4k30": { width:3840, height:2160, fps:30, highSpeed:false },
+  };
+
+  function readDrillRecordingStorage(key) {
+    try { return JSON.parse(localStorage.getItem(key) || "null"); }
+    catch (_) { return null; }
+  }
+
+  function drillRecordingOptions(saved = {}) {
+    const profile = Object.hasOwn(DRILL_RECORDING_PROFILES, saved.profile) ? saved.profile : "720p240";
+    return {
+      profile,
+      cameraId:typeof saved.cameraId === "string" ? saved.cameraId : "",
+      streams:Object.fromEntries(DRILL_RECORDING_STREAMS.map(key => [key, saved.streams?.[key] === true])),
+    };
+  }
+
+  const savedDrillRecording = readDrillRecordingStorage(DRILL_RECORDING_CONFIG_KEY) || {};
+  let drillRecordingConfig = drillRecordingOptions(savedDrillRecording);
+  let drillRecordingArmed = savedDrillRecording.armed === true &&
+    Object.values(drillRecordingConfig.streams).some(Boolean);
+  let drillRecordingRun = null;
+  let lastDrillRecording = readDrillRecordingStorage(DRILL_RECORDING_LAST_KEY);
+  let drillPreview = null;
+  let drillRecordingFixture = "";
+  let recordingStorageFixture = false;
+
+  function renderRecordingStorage(settings) {
+    const button = $("recordingStorageBtn");
+    button.hidden = !recordingStorageFixture && typeof globalThis.NativeApp?.getDrillStorageSettings !== "function";
+    if (button.hidden) return;
+    settings ||= recordingStorageFixture ? { mode:"automatic", label:"SD card" } : nativeJson("getDrillStorageSettings");
+    const label = settings?.error || (settings?.label ? `${settings.mode === "automatic" ? "Automatic · " : ""}${settings.label}` : "Storage unavailable");
+    $("recordingStorageSummary").textContent = label;
+    $("recordingStorageLocation").textContent = label;
+    const locked = drillRecordingSettingsLocked();
+    $("chooseRecordingFolderBtn").disabled = locked;
+    $("useAutomaticRecordingStorageBtn").disabled = locked || settings?.mode === "automatic";
+  }
+
+  globalThis.__drillStorageChanged = payload => {
+    const settings = JSON.parse(payload);
+    if (settings.error) toast(settings.error);
+    renderRecordingStorage(settings.error ? null : settings);
+  };
+
+  function drillRecordingSettingsLocked() {
+    return Boolean(drillRecordingRun || drillPreview || playbackRunning || stopPromise || drillRecordingFixture === "locked");
+  }
+
+  function renderDrillRecording() {
+    const panel = $("drillRecordingPanel");
+    const supported = isNativeAndroidHost() && typeof globalThis.NativeApp?.appendDeveloperText === "function";
+    panel.hidden = !supported && !drillRecordingFixture;
+    if (panel.hidden) return;
+    const locked = drillRecordingSettingsLocked();
+    const count = Object.values(drillRecordingConfig.streams).filter(Boolean).length;
+    const armed = drillRecordingArmed && count > 0;
+    $("drillRecordingFields").disabled = locked;
+    $("recordAllBtn").disabled = locked;
+    $("recordSelectedBtn").hidden = armed || count === 0 || count === DRILL_RECORDING_STREAMS.length;
+    $("recordSelectedBtn").disabled = locked;
+    $("recordOffBtn").disabled = locked || !armed;
+    for (const checkbox of panel.querySelectorAll("[data-drill-capture]")) {
+      checkbox.checked = drillRecordingConfig.streams[checkbox.dataset.drillCapture];
+    }
+    $("drillRecordingProfile").value = drillRecordingConfig.profile;
+    $("drillRecordingExportBtn").hidden = !lastDrillRecording?.stored;
+    $("drillRecordingExportBtn").disabled = locked;
+    const phase = drillRecordingRun?.status || (drillRecordingFixture === "locked" ? "recording" : null);
+    $("drillRecordingStatus").textContent = phase === "preparing" ? "Preparing recording…"
+      : phase === "recording" ? "Recording · settings locked"
+      : phase === "finalizing" ? "Saving recording…"
+      : locked && !drillPreview ? "Run in progress · settings locked"
+      : armed ? "Recording on · applies to Play and Play one pass"
+      : "Recording off · choose Record all or Record selected to turn it on";
+  }
+
+  function updateDrillRecordingConfig(changes, armed) {
+    if (drillRecordingSettingsLocked()) return;
+    drillRecordingConfig = drillRecordingOptions(changes);
+    drillRecordingArmed = armed;
+    localStorage.setItem(DRILL_RECORDING_CONFIG_KEY, JSON.stringify({
+      ...drillRecordingConfig, armed:drillRecordingArmed,
+    }));
+    renderDrillRecording();
+  }
+
+  function drillCameraInUse() {
+    const state = nativeJson("getNativeCameraState");
+    return state?.cameraRequested || state?.cameraOpen || state?.recording || state?.pcmRecording
+      || shotAnalysisCameraOn() || calibrationCaptureOperation?.status === "running"
+      || cameraSweepOperation?.status === "running";
+  }
+
+  function configureDrillCamera(options, overrides = {}) {
+    const { exposureTimeUs, iso, focusDistanceDiopters, aeCompensation } = overrides;
+    const config = {
+      ...DRILL_RECORDING_PROFILES[options.profile], enabled:true, allFrameResults:true,
+      manual:exposureTimeUs != null && iso != null, exposureTimeUs, iso, focusDistanceDiopters,
+      aeCompensation:aeCompensation ?? 0,
+    };
+    const result = nativeJson("configureNativeCameraSweep", JSON.stringify(config));
+    if (!result?.ok) throw new Error(result?.error || "Could not configure the camera.");
+    return config;
+  }
+
+  function clearDrillCameraProfile() {
+    const result = nativeJson("configureNativeCameraSweep", JSON.stringify({ enabled:false }));
+    if (!result?.ok) throw new Error(result?.error || "Could not reset the camera profile.");
+  }
+
+  async function openDrillCameraPreview() {
+    if (drillRecordingSettingsLocked()) return;
+    if (drillCameraInUse()) { toast("Close the other camera session first."); return; }
+    const preview = drillPreview = { frame:null, promise:null, ownsCamera:false };
+    const dialog = $("drillCameraPreviewDialog");
+    const status = $("drillCameraPreviewStatus");
+    status.textContent = "Opening camera…";
+    dialog.showModal();
+    renderDrillRecording();
+    let previousViewport = "";
+    const sync = () => {
+      if (drillPreview !== preview || !dialog.open) return;
+      const rect = $("drillCameraPreviewStage").getBoundingClientRect();
+      const viewport = [rect.left / innerWidth, rect.top / innerHeight, rect.width / innerWidth, rect.height / innerHeight];
+      const signature = viewport.join(",");
+      if (signature !== previousViewport) {
+        globalThis.NativeApp.setNativeCameraViewport(...viewport);
+        previousViewport = signature;
+      }
+      preview.frame = requestAnimationFrame(sync);
+    };
+    sync();
+    preview.promise = (async () => {
+      try {
+        configureDrillCamera(drillRecordingConfig);
+        preview.ownsCamera = true;
+        const started = await nativeCameraCommand("startNativeCamera", "camera-started", drillRecordingConfig.cameraId, false);
+        status.textContent = `Live · ${started.width} × ${started.height}`;
+      } catch (error) {
+        globalThis.NativeApp?.setNativeCameraViewport?.(0, 0, 0, 0);
+        cancelAnimationFrame(preview.frame);
+        status.textContent = error.message;
+      }
+    })();
+  }
+
+  async function closeDrillCameraPreview() {
+    const preview = drillPreview;
+    if (!preview || preview.closing) return;
+    preview.closing = true;
+    cancelAnimationFrame(preview.frame);
+    globalThis.NativeApp?.setNativeCameraViewport?.(0, 0, 0, 0);
+    try {
+      // Stop a pending open as well as a running preview.
+      if (preview.ownsCamera) {
+        await nativeCameraCommand("stopNativeCamera", ["camera-stopped", "camera-suspended"]);
+        clearDrillCameraProfile();
+      }
+    } catch (error) { toast(error.message); }
+    finally {
+      drillPreview = null;
+      renderDrillRecording();
+    }
+  }
+
+  function drillRecordingFile(run, filename, value, append = false) {
+    const sourceName = `${run.id}-${filename}`;
+    const result = nativeJson(append ? "appendDeveloperText" : "storeDeveloperText", sourceName, value);
+    if (!result?.sourceName) throw new Error(result?.error || `Could not write ${filename}.`);
+    if (filename !== "manifest.json") addDrillRecordingMedia(run, filename, result.sourceName);
+  }
+
+  function addDrillRecordingMedia(run, archiveName, sourceName) {
+    if (sourceName && !run.manifest.files.some(file => file.sourceName === sourceName)) {
+      run.manifest.files.push({ sourceName, archiveName });
+    }
+  }
+
+  function startDrillImu(run) {
+    if (nativeMotionCaptureActive) throw new Error("Another motion sensor capture is active.");
+    const catalog = nativeJson("getSensorCatalog");
+    const requiredSensors = REQUIRED_IMU_SENSORS.map(type => catalog?.sensors?.find(sensor => sensor.stringType === type));
+    if (requiredSensors.some(sensor => !sensor)) throw new Error("The phone’s accelerometer or gyroscope is unavailable.");
+    const start = nativeJson("startMotionCapture", run.id);
+    if (!start || start.error || start.sessionId !== run.id) throw new Error(start?.error || "Could not start IMU recording.");
+    nativeMotionCaptureActive = run.imuStarted = true;
+    run.manifest.imu = {
+      schema:"android-sensor-samples/v1",
+      sampleLayout:NATIVE_MOTION_SAMPLE_LAYOUT,
+      timestampTimebase:"android-elapsed-realtime",
+      requiredSensorTypes:requiredSensors.map(sensor => sensor.type),
+      catalog, start, sampleCount:0, sampleCountsBySensorType:{}, droppedSamples:0,
+    };
+  }
+
+  function drainDrillImu(run, stop = false) {
+    const batch = nativeJson(stop ? "stopMotionCapture" : "drainMotionSamples");
+    if (stop) nativeMotionCaptureActive = run.imuStarted = false;
+    if (!Array.isArray(batch?.samples) || batch.sessionId !== run.id || batch.stopped !== stop) {
+      throw new Error(batch?.error || "IMU recording is unavailable.");
+    }
+    if (batch.samples.length || batch.droppedSamples || stop) {
+      drillRecordingFile(run, "imu.jsonl", JSON.stringify(batch) + "\n", true);
+    }
+    const imu = run.manifest.imu;
+    imu.sampleCount += batch.samples.length;
+    imu.droppedSamples += batch.droppedSamples || 0;
+    for (const [type] of batch.samples) {
+      imu.sampleCountsBySensorType[type] = (imu.sampleCountsBySensorType[type] || 0) + 1;
+    }
+    if (stop) imu.stop = { epochMs:batch.epochMs, elapsedRealtimeNs:batch.elapsedRealtimeNs };
+  }
+
+  function drillImuHasRequiredSamples(imu) {
+    return imu?.requiredSensorTypes.every(type => imu.sampleCountsBySensorType[type] > 0);
+  }
+
+  function drainDrillRecording(run) {
+    if (run.imuStarted) drainDrillImu(run);
+    if (run.videoStarted) {
+      const batch = nativeJson("drainNativeFrameMetadata");
+      if (!batch || batch.error) throw new Error(batch?.error || "Camera metadata is unavailable.");
+      const { frames, analysisFrames, analysisLayout, droppedAnalysisFrames, ...metadata } = batch;
+      if (frames?.length || metadata.droppedFrames) {
+        drillRecordingFile(run, "camera-frames.jsonl", JSON.stringify({ ...metadata, frames }) + "\n", true);
+        run.manifest.cameraFrameResults += frames?.length || 0;
+        run.manifest.droppedCameraResults += metadata.droppedFrames || 0;
+      }
+    }
+    if (run.events.length) {
+      drillRecordingFile(run, "shot-events.jsonl", run.events.map(event => JSON.stringify(event)).join("\n") + "\n", true);
+      run.events.length = 0;
+    }
+  }
+
+  function drillRecordingEvent(type, detail) {
+    const run = drillRecordingRun;
+    if (!run?.manifest.requested.streams.shots || !/^(playback-|shot-|robot-)/.test(type)) return;
+    run.events.push({
+      type,
+      monotonicMs:performance.now(),
+      epochMs:Date.now(),
+      detail:safeAnalysisValue(detail),
+    });
+    if (type === "robot-ball-event") run.manifest.servedBallEvents += 1;
+  }
+
+  function drillRecordingStatus() {
+    const run = drillRecordingRun;
+    if (!run) return { status:lastDrillRecording?.status || "idle", active:false, last:lastDrillRecording };
+    return { id:run.id, status:run.status, active:true, error:run.manifest.error || null,
+      servedBallEvents:run.manifest.servedBallEvents, cameraFrameResults:run.manifest.cameraFrameResults,
+      imuSamples:run.manifest.imu?.sampleCount || 0 };
+  }
+
+  async function captureDrillCalibrationPhoto(run, requireActive) {
+    const motion = nativeMotionCaptureActive ? null : nativeJson("startMotionCapture", run.id + "-calibration");
+    if (motion?.sessionId) nativeMotionCaptureActive = true;
+    try {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      requireActive();
+      const photo = await nativeCameraCommand("captureNativeCalibrationStill", "still-captured", run.id + "-calibration",
+        JSON.stringify({ automatic:true, unrotated:true }));
+      run.manifest.calibrationPhoto = photo;
+      addDrillRecordingMedia(run, "calibration.jpg", photo.sourceName);
+      if (!photo.sourceName || photo.source !== "camera2-full-resolution-jpeg" || !photo.imageTimestampNs
+          || photo.imageTimestampNs !== photo.appliedSettings?.sensorTimestampNs) {
+        throw new Error("Could not capture a high-resolution calibration JPEG with matched metadata.");
+      }
+    } finally {
+      if (motion?.sessionId) {
+        const batch = nativeJson("stopMotionCapture");
+        nativeMotionCaptureActive = false;
+        if (batch?.samples?.length) drillRecordingFile(run, "calibration-motion.json", JSON.stringify(batch));
+      }
+    }
+  }
+
+  async function prepareDrillRecording(drill, requested, options) {
+    const id = `drill-run-${Date.now()}-${makeId("capture")}`;
+    const manifest = {
+      schema:"table-tennis-robot-studio/drill-run/v1", id, requested, status:"preparing",
+      startedAt:new Date().toISOString(), buildId:globalThis.__TTRS_BUILD_ID || null,
+      drill:safeAnalysisValue(drill), finiteSets:options.finiteSets || null,
+      calibration:safeAnalysisValue(calibrationAtPose(currentRobotPose())),
+      cameraCalibration:safeAnalysisValue(developerSettings.calibration),
+      tuning:safeAnalysisValue(liveTuning), robotBefore:safeAnalysisValue(robot.snapshot()),
+      clockStart:{ ...nativeJson("getNativeRecordingClock"), performanceMs:performance.now(), performanceTimeOriginMs:performance.timeOrigin },
+      files:[], cameraFrameResults:0, droppedCameraResults:0, servedBallEvents:0,
+    };
+    if (options.captureOnly) manifest.captureOnly = true;
+    const run = drillRecordingRun = { id, manifest, status:"preparing", events:[], timer:null, stopRequested:false };
+    updatePlayButton();
+    els.runStatus.textContent = "Preparing drill recording…";
+    const requireActive = () => {
+      if (run.stopRequested) throw new Error("Recording setup canceled.");
+    };
+    try {
+      if (els.shotAnalysisDialog.open || shotDatasetCaptureRunning || shotSingleCaptureRunning || drillPreview) {
+        throw new Error("Close the other capture session first.");
+      }
+      if ((requested.streams.video || requested.streams.photo || requested.streams.audio) && drillCameraInUse()) {
+        throw new Error("The native camera or microphone is already in use.");
+      }
+      globalThis.NativeApp?.setDrillRecordingKeepAwake?.(true);
+      run.keepAwake = true;
+      const storage = nativeJson("beginDrillRecordingStorage", id);
+      if (!storage || storage.error) throw new Error(storage?.error || "Recording storage is unavailable.");
+      run.storageStarted = true;
+      manifest.storage = storage;
+      if (!(storage?.availableBytes > (requested.streams.video ? 100 : 10) * 1024 * 1024)) {
+        throw new Error("There is insufficient app storage to start recording.");
+      }
+      drillRecordingFile(run, "manifest.json", JSON.stringify(manifest, null, 2));
+
+      if (requested.streams.video || requested.streams.photo) {
+        globalThis.NativeApp.setNativeCameraViewport(0, 0, 0, 0);
+        const profile = requested.streams.video ? configureDrillCamera(requested, options.cameraSettings || {}) : null;
+        manifest.cameraRequested = profile;
+        run.ownsCamera = true;
+        manifest.cameraStarted = await nativeCameraCommand("startNativeCamera", "camera-started", requested.cameraId, requested.streams.audio && requested.streams.video);
+        requireActive();
+        manifest.camera = (nativeJson("getCameraMetadata")?.cameras || []).find(camera => camera.cameraId === manifest.cameraStarted.cameraId) || null;
+        if (requested.streams.photo) {
+          await captureDrillCalibrationPhoto(run, requireActive);
+          requireActive();
+        }
+        if (requested.streams.video) {
+          if (requested.streams.audio && !manifest.cameraStarted.audioEnabled) throw new Error("Microphone permission is required for audio capture.");
+          const video = await nativeCameraCommand("startNativeRecording", "recording-started", id);
+          run.videoStarted = true;
+          manifest.videoStarted = video;
+          if (video.width !== profile.width || video.height !== profile.height || video.frameRate !== profile.fps
+              || Boolean(video.highSpeed) !== profile.highSpeed) throw new Error("The selected video resolution or frame rate is unavailable.");
+          if (requested.streams.audio && !video.audioEnabled) throw new Error("The microphone could not start.");
+        } else {
+          await nativeCameraCommand("stopNativeCamera", "camera-stopped");
+          run.ownsCamera = false;
+        }
+      }
+      requireActive();
+      if (requested.streams.audio && !requested.streams.video) {
+        await nativeCameraCommand("startNativeStandaloneAudio", "standalone-audio-started", id);
+        run.standaloneAudio = true;
+      }
+      requireActive();
+      if (requested.streams.imu) startDrillImu(run);
+
+      // Recorder.start acknowledges its request before the first sensor/sample delivery.
+      const firstDataDeadline = performance.now() + 4000;
+      do {
+        requireActive();
+        drainDrillRecording(run);
+        const audio = requested.streams.audio ? nativeJson("getNativeCameraState")?.pcmHealth : null;
+        if (audio?.error) throw new Error(audio.error);
+        if ((!requested.streams.video || manifest.cameraFrameResults > 0)
+          && (!requested.streams.audio || audio?.sampleFrames > 0)
+          && (!requested.streams.imu || drillImuHasRequiredSamples(manifest.imu))) break;
+        if (performance.now() >= firstDataDeadline) throw new Error("A selected recording stream is delivering no data.");
+        await new Promise(resolve => setTimeout(resolve, 100));
+      } while (true);
+      run.timer = setInterval(() => {
+        try {
+          drainDrillRecording(run);
+          const state = nativeJson("getNativeCameraState");
+          if (requested.streams.audio && (!state?.pcmHealth?.running || state.pcmHealth.error)) {
+            throw new Error(state?.pcmHealth?.error || "Microphone recording stopped.");
+          }
+          if (requested.streams.video && !state?.recording) throw new Error("Video recording stopped.");
+          const availableBytes = nativeJson("getDrillRecordingAvailableBytes", id);
+          if (!(availableBytes > (requested.streams.video ? 64 : 8) * 1024 * 1024)) {
+            throw new Error("Recording stopped because storage is low or unavailable.");
+          }
+        } catch (error) {
+          clearInterval(run.timer);
+          manifest.error = error.message;
+          run.endReason ||= "capture-error";
+          els.runStatus.textContent = "Recording interrupted · stopping drill";
+          if (manifest.captureOnly) void finishDrillRecording(run, run.endReason);
+          else void stopPlayback();
+        }
+      }, 1000);
+      run.status = manifest.status = "recording";
+      return run;
+    } catch (error) {
+      manifest.error ||= error.message;
+      await finishDrillRecording(run, run.endReason || (run.stopRequested ? "canceled" : "setup-error"));
+      throw error;
+    }
+  }
+
+  function finishDrillRecording(run, reason) {
+    if (run.finalizing) return run.finalizing;
+    run.status = "finalizing";
+    updatePlayButton();
+    run.finalizing = (async () => {
+      const manifest = run.manifest;
+      const errors = [];
+      clearInterval(run.timer);
+      clearTimeout(run.captureOnlyTimer);
+      const attempt = async action => {
+        try { return await action(); }
+        catch (error) { errors.push(error.message); return null; }
+      };
+
+      if (run.imuStarted) await attempt(() => drainDrillImu(run, true));
+      if (manifest.requested.streams.imu && (!drillImuHasRequiredSamples(manifest.imu) || manifest.imu.droppedSamples)) {
+        errors.push("IMU recording is incomplete.");
+      }
+
+      let finalized = run.interruption;
+      if (run.videoStarted && !finalized) {
+        finalized = await attempt(() => nativeCameraCommand("stopNativeRecording", "recording-stopped"));
+      } else if (run.standaloneAudio && !finalized) {
+        finalized = await attempt(() => nativeCameraCommand("stopNativeStandaloneAudio", "standalone-audio-stopped"));
+      }
+      if (run.ownsCamera) {
+        await attempt(() => nativeCameraCommand("stopNativeCamera", ["camera-stopped", "camera-suspended"]));
+        await attempt(clearDrillCameraProfile);
+      }
+      finalized ||= run.interruption;
+      await attempt(() => drainDrillRecording(run));
+      manifest.videoStopped = run.videoStarted ? finalized || null : null;
+      manifest.audio = finalized?.pcmAudio || null;
+      if (manifest.requested.streams.audio && (!manifest.audio?.wavSourceName || manifest.audio.error || manifest.audio.metadataWriteError)) {
+        errors.push(manifest.audio?.error || manifest.audio?.metadataWriteError || "Microphone recording is incomplete.");
+      }
+      addDrillRecordingMedia(run, "audio.wav", manifest.audio?.wavBytes > 44 ? manifest.audio.wavSourceName : null);
+      addDrillRecordingMedia(run, "audio.json", manifest.audio?.metadataSourceName);
+      if (finalized?.sourceName && finalized?.bytes > 0) {
+        addDrillRecordingMedia(run, "video.mp4", finalized.sourceName);
+        manifest.videoTimestamps = await attempt(() => nativeCameraCommand("indexNativeVideoTimestamps", "video-timestamps-indexed",
+          finalized.sourceName, run.id + "-video-timestamps.csv", run.id + "-camera-frames.jsonl", run.id + "-frame-alignment.csv"));
+        addDrillRecordingMedia(run, "video-timestamps.csv", manifest.videoTimestamps?.sourceName);
+        addDrillRecordingMedia(run, "frame-alignment.csv", manifest.videoTimestamps?.alignmentSourceName);
+        const matched = manifest.videoTimestamps?.matchedSamples || 0;
+        const encoded = manifest.videoTimestamps?.sampleCount ?? null;
+        manifest.videoFrameCoverage = {
+          encodedSamples:encoded,
+          cameraResults:manifest.cameraFrameResults,
+          droppedCameraResults:manifest.droppedCameraResults,
+          matchedSamples:matched,
+          unmatchedEncodedSamples:encoded === null ? null : encoded - matched,
+          alignment:matched ? "Ordinal from first sample, checked against consecutive timestamp intervals" : "No verified relative alignment",
+        };
+        if (!encoded || matched !== encoded) errors.push("Some encoded video frames could not be matched to Camera2 metadata.");
+      } else if (run.videoStarted) errors.push(finalized?.recordingError || "Video recording is incomplete.");
+
+      manifest.reason = reason;
+      manifest.finishedAt = new Date().toISOString();
+      manifest.clockEnd = { ...nativeJson("getNativeRecordingClock"), performanceMs:performance.now() };
+      manifest.robotAfter = safeAnalysisValue(robot?.snapshot());
+      manifest.errors = errors;
+      manifest.status = ["completed", "stopped"].includes(reason) && !errors.length && !manifest.error ? "complete" : "partial";
+      const filename = run.id + "-manifest.json";
+      let stored = nativeJson("storeDeveloperText", filename, JSON.stringify(manifest, null, 2));
+      let archive = null;
+      if (stored?.sourceName && manifest.storage?.mode === "folder") {
+        try {
+          archive = await nativeCameraCommand("archiveDrillRecording", "drill-recording-archived", run.id,
+            JSON.stringify(manifest, null, 2), JSON.stringify(manifest.files));
+        } catch (error) {
+          errors.push(`Could not save to the selected folder. The local recording was retained. ${error.message}`);
+          manifest.status = "partial";
+          stored = nativeJson("storeDeveloperText", filename, JSON.stringify(manifest, null, 2)) || stored;
+        }
+      }
+      if (run.storageStarted) globalThis.NativeApp.finishDrillRecordingStorage(run.id);
+      const result = { id:run.id, status:stored?.sourceName ? manifest.status : "error", stored:stored?.sourceName || null,
+        error:manifest.error || errors[0] || stored?.error || null, archiveName:archive?.archiveName || null, manifest };
+      lastDrillRecording = result;
+      try { localStorage.setItem(DRILL_RECORDING_LAST_KEY, JSON.stringify(result)); }
+      catch (_) {}
+      if (run.keepAwake) globalThis.NativeApp?.setDrillRecordingKeepAwake?.(false);
+      drillRecordingRun = null;
+      updatePlayButton();
+      if (reason !== "setup-error" && reason !== "canceled") {
+        toast(result.status === "complete" ? "Drill recording saved." : result.error || "Drill recording incomplete.");
+      }
+      return result;
+    })();
+    return run.finalizing;
+  }
+
+  async function automationStartDrillRecording(options = {}) {
+    if (!isNativeAndroidHost() || typeof globalThis.NativeApp?.appendDeveloperText !== "function") throw new Error("Drill recording requires the Android app.");
+    if (drillRecordingSettingsLocked()) throw new Error("A drill or recording is already active.");
+    const requested = drillRecordingOptions({ ...drillRecordingConfig, ...options,
+      streams:options.streams ?? Object.fromEntries(DRILL_RECORDING_STREAMS.map(key => [key, true])) });
+    if (!Object.values(requested.streams).some(Boolean)) throw new Error("Select at least one recording stream.");
+    if (options.captureOnly) {
+      if (!requested.streams.audio && !requested.streams.video && !requested.streams.photo && !requested.streams.imu) {
+        throw new Error("Select a microphone, camera, or IMU stream for a capture test.");
+      }
+      const pending = prepareDrillRecording(activeDrill(), requested, options);
+      void pending.then(run => {
+        if (run.stopRequested) return finishDrillRecording(run, run.endReason || "canceled");
+        const durationMs = Math.round(clamp(finite(options.durationMs, 3000), 500, 60000));
+        run.captureOnlyTimer = setTimeout(() => { void finishDrillRecording(run, "completed"); }, durationMs);
+      }).catch(error => console.error("Drill capture test failed", error));
+      return drillRecordingStatus();
+    }
+    await automationConnectRobot();
+    if (drillRecordingSettingsLocked()) throw new Error("A drill or recording is already active.");
+    if (options.drillId && !setActiveDrill(options.drillSource, options.drillId)) throw new Error("The requested drill was not found.");
+    const pending = startPlayback({ automation:true, purpose:"drill-recording", drillRecording:requested,
+      cameraSettings:options.cameraSettings, finiteSets:options.finiteSets });
+    if (!drillRecordingRun) {
+      await pending;
+      throw new Error(els.runStatus.textContent || "The selected drill could not start.");
+    }
+    void pending.catch(error => console.error("Drill recording failed", error));
+    return drillRecordingStatus();
+  }
+
+  async function automationStopDrillRecording() {
+    const run = drillRecordingRun;
+    if (!run) return drillRecordingStatus();
+    if (run.manifest.captureOnly) {
+      run.stopRequested = true;
+      if (run.status === "recording") await finishDrillRecording(run, run.endReason || "stopped");
+    } else await stopPlayback();
+    while (drillRecordingRun === run) await new Promise(resolve => setTimeout(resolve, 100));
+    return drillRecordingStatus();
+  }
+
   function safeAnalysisValue(value) {
     try {
       return JSON.parse(JSON.stringify(value, (_key, item) => {
@@ -2725,7 +3285,8 @@
     const requestId = `camera-${Date.now()}-${++nativeCameraRequestCounter}`;
     if (method === "captureNativeCalibrationStill") activeNativeCalibrationRequestId = requestId;
     return new Promise((resolve, reject) => {
-      const timeoutMs = ["startNativeCamera","prepareNativeCalibrationFeatures"].includes(method) ? 120000 : 20000;
+      const timeoutMs = method === "archiveDrillRecording" ? 3600000
+        : ["startNativeCamera","prepareNativeCalibrationFeatures","indexNativeVideoTimestamps"].includes(method) ? 120000 : 20000;
       const timer = setTimeout(() => {
         nativeCameraRequests.delete(requestId);
         try {
@@ -2846,7 +3407,7 @@
 
   function appendNativeMotionBatch(batch) {
     if (!shotAnalysisSession || !batch) return;
-    const motion = shotAnalysisSession.motion ||= { schema:"android-sensor-samples/v1", sampleLayout:["sensorType","sensorTimestampNs","receivedElapsedRealtimeNs","receivedEpochMs","accuracy","value0","value1","value2","value3","value4","value5"], batches:[], droppedSamples:0 };
+    const motion = shotAnalysisSession.motion ||= { schema:"android-sensor-samples/v1", sampleLayout:NATIVE_MOTION_SAMPLE_LAYOUT, batches:[], droppedSamples:0 };
     if (Array.isArray(batch.samples) && batch.samples.length) {
       motion.batches.push({
         drainedAtEpochMs:batch.epochMs,
@@ -2875,7 +3436,7 @@
     const start = nativeJson("startMotionCapture", shotAnalysisSession.id);
     if (!start) return;
     nativeMotionCaptureActive = !start.error;
-    shotAnalysisSession.motion ||= { schema:"android-sensor-samples/v1", sampleLayout:["sensorType","sensorTimestampNs","receivedElapsedRealtimeNs","receivedEpochMs","accuracy","value0","value1","value2","value3","value4","value5"], batches:[], droppedSamples:0 };
+    shotAnalysisSession.motion ||= { schema:"android-sensor-samples/v1", sampleLayout:NATIVE_MOTION_SAMPLE_LAYOUT, batches:[], droppedSamples:0 };
     shotAnalysisSession.motion.start = start;
     if (nativeMotionDrainTimer) clearInterval(nativeMotionDrainTimer);
     sampleCameraControls();
@@ -2889,7 +3450,7 @@
   function stopNativeMotionCapture() {
     if (nativeMotionDrainTimer) clearInterval(nativeMotionDrainTimer);
     nativeMotionDrainTimer = null;
-    if (!nativeMotionCaptureActive) return;
+    if (!nativeMotionCaptureActive || drillRecordingRun?.imuStarted) return;
     appendNativeMotionBatch(nativeJson("stopMotionCapture"));
     appendNativeFrameMetadata(nativeJson("drainNativeFrameMetadata"));
     sampleCameraControls();
@@ -3002,6 +3563,7 @@
   }
 
   function analysisLog(type, detail = {}) {
+    drillRecordingEvent(type, detail);
     if (!developerSettings?.enabled || !shotAnalysisSession) return;
     const event = {
       type: String(type),
@@ -3912,9 +4474,9 @@
     }
   }
 
-  async function captureShotCalibrationFrame(index) {
+  async function captureShotCalibrationFrame() {
     if (shotAnalysisNativeCameraActive) {
-      const captureId = `auto-calibration-${Date.now()}-${index}`;
+      const captureId = `auto-calibration-${Date.now()}`;
       if(typeof NativeApp?.detectNativeCalibrationLines!=="function" || typeof NativeApp?.captureNativeCalibrationStill!=="function") throw new Error("Update the Android app to use line-RANSAC calibration.");
       const metered=nativeJson("getNativeCameraState")?.appliedSettings||{};
       const isoRange=shotAnalysisNativeCameraInfo?.sensitivityIsoRange,range=shotAnalysisNativeCameraInfo?.exposureTimeRangeNs;
@@ -3923,29 +4485,26 @@
       if(!(product>0))throw new Error("Wait for the camera to meter exposure before calibrating.");
       const sensitivities=[...new Set([isoRange.lower,100,200,400].map(v=>Math.round(clamp(v,isoRange.lower,isoRange.upper))))].sort((a,b)=>a-b);
       const iso=sensitivities.find(v=>product/v<=250000000)??sensitivities.at(-1);
-      const middle=clamp(product/iso,range.lower,Math.min(range.upper,250000000));
-      const exposureTimeNs=Math.round(clamp(middle*[.25,1,4][index%3],range.lower,Math.min(range.upper,250000000)));
+      const exposureTimeNs=Math.round(clamp(product/iso,range.lower,Math.min(range.upper,250000000)));
       const detail = await nativeCameraCommand("captureNativeCalibrationStill", "still-captured", captureId,JSON.stringify({exposureTimeNs,iso,focusDistanceDiopters:metered.focusDistanceDiopters,unrotated:true}));
       const sourceName = decodeURIComponent(new URL(detail.url).pathname.split("/").pop() || "");
-      let rectifiedName="",retained=false;
-      try {
-        const applied=detail.appliedSettings||{};
-        if(applied.distortionCorrectionMode!=null&&applied.distortionCorrectionMode!==0)throw new Error("Camera applied distortion correction; calibration requires uncorrected sensor geometry.");
-        const lines=await nativeCameraCommand("detectNativeCalibrationLines","calibration-lines-ready",sourceName,JSON.stringify({intrinsicCalibration:applied.intrinsicCalibration||shotAnalysisNativeCameraInfo.intrinsicCalibration,cropRegion:applied.cropRegion,distortion:applied.distortion||shotAnalysisNativeCameraInfo.distortion||null}));
-        rectifiedName=lines.sourceName;
-        const response = await fetch(lines.url);
-        if (!response.ok) throw new Error(`Could not read calibration frame (${response.status}).`);
-        const blob=await response.blob();
-        if(detail.appliedSettings) shotAnalysisNativeAppliedSettings=detail.appliedSettings;
-        retained=true;
-        return {blob,rectifiedSourceName:rectifiedName,coarse:await calibrationImageDataFromBlob(blob,1280,{width:lines.sourceWidth,height:lines.sourceHeight}),detail:{...detail,width:lines.sourceWidth,height:lines.sourceHeight},lines};
-      } finally {
-        if (sourceName) try { globalThis.NativeApp?.deleteNativeCaptureMedia?.(sourceName); } catch (_) {}
-        if (rectifiedName&&!retained) try { globalThis.NativeApp?.deleteNativeCaptureMedia?.(rectifiedName); } catch (_) {}
+      if (detail.width !== 3840 || detail.height !== 2160) {
+        throw new Error("Calibration requires a native 3840 × 2160 still.");
       }
+      const applied = detail.appliedSettings || {};
+      if (applied.distortionCorrectionMode != null && applied.distortionCorrectionMode !== 0) {
+        throw new Error("Camera applied distortion correction; calibration requires uncorrected sensor geometry.");
+      }
+      if (detail.appliedSettings) shotAnalysisNativeAppliedSettings = applied;
+      // The detector makes a temporary working copy. Keep the Camera2 JPEG intact.
+      const lines = await nativeCameraCommand("detectNativeCalibrationLines", "calibration-lines-ready", sourceName, JSON.stringify({
+        intrinsicCalibration: applied.intrinsicCalibration || shotAnalysisNativeCameraInfo.intrinsicCalibration,
+        cropRegion: applied.cropRegion,
+        distortion: applied.distortion || shotAnalysisNativeCameraInfo.distortion || null,
+      }));
+      return {detail, lines, rectifiedSourceName:lines.sourceName};
     }
-    const blob=await videoFrameBlob();
-    return {blob,coarse:await calibrationImageDataFromBlob(blob,640),detail:{source:"browser-video-frame"}};
+    throw new Error("Table calibration requires native 4K still capture.");
   }
 
   function calibrationInitialPose(table) {
@@ -3999,13 +4558,8 @@
         profileLocked=true;
         if(profile.appliedSettings) shotAnalysisNativeAppliedSettings=profile.appliedSettings;
       }
-      for (let index=0;index<3;index+=1) {
-        setShotCalibrationProgress({fraction:.03+.18*index/3,message:`Collecting full-resolution frame ${index+1} of 3…`,detail:"Exposure, white balance, focus, lens, crop and stabilization are held consistent across the burst."});
-        captures.push(await captureShotCalibrationFrame(index));
-        if(index<2) await new Promise(resolve=>setTimeout(resolve,280));
-      }
-      const signatures=[...new Set(captures.map(capture=>capture.detail?.appliedSettings?.configurationSignature).filter(Boolean))];
-      if(signatures.length>1) throw new Error("The camera changed lens or crop during calibration. Select one lens and try again.");
+      setShotCalibrationProgress({fraction:.03,message:"Capturing one long-exposure 4K still…",detail:"Keep the tripod still while the camera exposes the image."});
+      captures.push(await captureShotCalibrationFrame());
       if (temporaryMotionCapture) motionBatch=nativeJson("stopMotionCapture");
       const motionSamples=motionBatch?.samples||[];
       const stability=CameraExtrinsicCalibration.motionStability(motionSamples,shotAnalysisSession?.motion?.sampleLayout||[]);
@@ -4018,8 +4572,7 @@
       if(!gravityConstraint) throw new Error("Gravity orientation was unavailable. Keep the phone still and try calibration again.");
       if(Math.abs(gravityConstraint.rollDeg)>20||gravityConstraint.downDeg< -25||gravityConstraint.downDeg>65)throw new Error("Use a roughly level landscape side view for calibration.");
       const table=library.calibration?.table||{length:2.74,width:1.525,netHeight:.1525};
-      const frames=captures.map(capture=>capture.coarse);
-      const reference=captures[Math.floor(captures.length/2)],detected=reference.lines;
+      const reference=captures[0],detected=reference.lines;
       if(!detected)throw new Error("Native table-line detection is unavailable.");
       const calibratedCamera={...detected.camera,distortion:[0,0,0,0,0]};
       const ransacCamera=CameraExtrinsicCalibration.cameraIntrinsics(calibratedCamera,detected.width,detected.height);
@@ -4055,6 +4608,7 @@
       const result={pose:fittedPose,colourModel:null,quality:{algorithm:fitted.method,objective:fitted.objective,score:-fitted.cost,confidence:'low',validated:false,
         selectedStage:fitted.selectedStage,anchorConsensus,selectedConsensus:consensus(fittedPose).score,
         refinementLevels:fitted.levels,selection:fitted.selection,captureSize:fineImage,refinementSize:fineImage,captureSource:reference.detail.source,gravity:gravityConstraint,
+        originalStill:{sourceName:reference.detail.sourceName, width:reference.detail.width, height:reference.detail.height, camera:detected.camera, appliedSettings:reference.detail.appliedSettings},
         captureProfiles:captures.map(c=>c.detail.appliedSettings)}};
       const ambiguousCandidate=true;
       if(profileLocked) {
@@ -4201,6 +4755,7 @@
 
   async function openShotAnalysis({ focusDataset = false } = {}) {
     if (!developerSettings.enabled) return;
+    if (drillRecordingRun || drillPreview) { toast("Stop drill recording or close the preview first."); return; }
     if (!isNativeAndroidHost()) {
       offerAndroidAppForCamera();
       return;
@@ -4687,6 +5242,7 @@
     if (next === "editor") setTimeout(() => { renderGraph(); fitGraph(); }, 20);
     renderRunPage();
     renderRobotSetupSummary();
+    if (next === "robot") renderRecordingStorage();
   }
 
   function syncVisualViewportHeight() {
@@ -4793,6 +5349,7 @@
     renderRunTrainingCard(drill);
     renderRobotSetupSummary();
     renderRunPreview();
+    renderDrillRecording();
   }
 
   function renderRunTrainingCard(drill = activeDrill()) {
@@ -4819,6 +5376,10 @@
   }
 
   const RUN_PREVIEW_SAMPLES = 12;
+  const SHOT_VARIATION_SOLVER_OPTIONS = Object.freeze({
+    attempts: 12, maxEvaluations: 100, maxIterations: 7,
+    landingToleranceM: .006, clearanceToleranceM: .004,
+  });
   const RUN_PREVIEW_COLORS = ["#62a8ff", "#ff79c6", "#ffd166", "#55c98c", "#b58cff", "#ff9466", "#65d6ce"];
 
   function previewWeightedChoice(edges, random) {
@@ -4875,13 +5436,10 @@
     if (source.variation?.enabled) {
       const shifted = variationShiftedToEffectiveShot(source.variation, source.params, adjusted);
       const entry = variationCacheEntry({ ...source, variation: shifted }, adjusted.params, true);
-      const sampled = entry?.prepared?.ok ? ShotVariation.sample(entry.prepared, entry.evaluate, random, {
-        attempts: 5, maxIterations: 7, landingToleranceM: .012, clearanceToleranceM: .004,
-      }) : null;
-      if (sampled) {
-        params = sampled.params;
-        prediction = sampled.prediction;
-      }
+      const sampled = entry?.prepared?.ok ? ShotVariation.sample(entry.prepared, entry.evaluate, random, SHOT_VARIATION_SOLVER_OPTIONS) : null;
+      if (!sampled) return null;
+      params = sampled.params;
+      prediction = sampled.prediction;
     }
     prediction = prediction || predictTrajectory(params, calibrationAtPose(currentRobotPose()), { serve: source.nodeType === "serve" });
     const landing = source.nodeType === "serve" ? prediction.secondBounce : prediction.landing;
@@ -4900,11 +5458,12 @@
       const sequence = [];
       compileRunPreviewInvocation(activeDrill().id, random, sequence);
       sequence.forEach((source, index) => {
+        const group = positions[index] ||= [];
         const sample = sampleRunPreviewShot(source, random);
-        if (sample) (positions[index] ||= []).push(sample);
+        if (sample) group.push(sample);
       });
     }
-    return positions.filter(Boolean);
+    return positions;
   }
 
   function runPreviewTableSvg(positions, page) {
@@ -4959,6 +5518,7 @@
     const drill = activeDrill();
     if (!drill) {
       els.runLandingPreview.innerHTML = `<p class="run-preview-empty">Choose a drill to preview its landing pattern.</p>`;
+      els.runPreviewPages.replaceChildren();
       return;
     }
     const signature = runPreviewSignature();
@@ -4966,21 +5526,24 @@
       runPreviewCache = { signature, positions: buildRunPreview() };
     }
     const positions = runPreviewCache.positions;
+    els.runPreviewPages.replaceChildren();
     runPreviewPage = Math.max(0, Math.min(runPreviewPage, positions.length));
-    if (!positions.length) {
-      els.runLandingPreview.innerHTML = `<p class="run-preview-empty">No modeled receiver-side landings are available.</p>`;
+    if (!positions.some(group => group.length)) {
+      els.runLandingPreview.innerHTML = `<p class="run-preview-empty">No receiver-side landings could be modeled with these settings.</p>`;
+      els.runPreviewPreviousBtn.disabled = true;
+      els.runPreviewNextBtn.disabled = true;
       return;
     }
     const samples = runPreviewPage ? positions[runPreviewPage - 1] : [];
     const labels = [...new Set(samples.map(sample => sample.label))];
     const title = runPreviewPage === 0 ? "All balls" : `Ball ${runPreviewPage} of ${positions.length}`;
     const subtitle = runPreviewPage === 0
-      ? `${positions.length} ball positions · ${RUN_PREVIEW_SAMPLES} samples each`
-      : labels.length === 1 ? labels[0] : `${labels.length} possible balls at this position`;
+      ? `${positions.length} ball positions · ${positions.some(group => group.length < RUN_PREVIEW_SAMPLES) ? "up to " : ""}${RUN_PREVIEW_SAMPLES} samples each`
+      : !labels.length ? "No modeled landing for this ball"
+        : labels.length === 1 ? labels[0] : `${labels.length} possible balls at this position`;
     els.runLandingPreview.innerHTML = `<div class="run-preview-copy"><strong>${escapeHtml(title)}</strong><span>${escapeHtml(subtitle)}</span></div>
       ${runPreviewTableSvg(positions, runPreviewPage)}
-      ${runPreviewPage === 0 ? `<div class="run-preview-legend">${positions.map((_, index) => `<span><i style="--preview-color:${RUN_PREVIEW_COLORS[index % RUN_PREVIEW_COLORS.length]}">${index + 1}</i>Ball ${index + 1}</span>`).join("")}</div>` : runPreviewSpinHtml(samples)}`;
-    els.runPreviewPages.replaceChildren();
+      ${runPreviewPage === 0 ? `<div class="run-preview-legend">${positions.map((_, index) => `<span><i style="--preview-color:${RUN_PREVIEW_COLORS[index % RUN_PREVIEW_COLORS.length]}">${index + 1}</i>Ball ${index + 1}</span>`).join("")}</div>` : samples.length ? runPreviewSpinHtml(samples) : ""}`;
     ["All", ...positions.map((_, index) => String(index + 1))].forEach((label, index) => {
       const button = document.createElement("button");
       button.type = "button";
@@ -5497,6 +6060,15 @@
     return { x: pos.x + NODE_WIDTH / 2, y: pos.y + h };
   }
 
+  function endsAtImplicitEnd(drill, node) {
+    return node.type === "counter" ? !edgeForSlot(drill, node.id, "B") : !outgoing(drill, node.id).length;
+  }
+
+  function repeatsPreviousStep(drill, node) {
+    const step = getNode(drill, edgeForSlot(drill, node.id, "A")?.target);
+    return (isBallNode(step) || step?.type === "drill") && outgoing(drill, step.id)[0]?.target === node.id;
+  }
+
   function renderSyntheticEndpoints(drill) {
     const points = syntheticEndpointPositions(drill);
     const makeTerminal = (kind, label, point) => {
@@ -5528,10 +6100,9 @@
       drawSynthetic(from, to);
     }
 
-    const terminals = drill.nodes.filter(node => outgoing(drill, node.id).length === 0);
+    const terminals = drill.nodes.filter(node => endsAtImplicitEnd(drill, node));
     terminals.forEach((node, index) => {
-      const pos = visualNodePosition(drill, node);
-      const from = { x: pos.x + NODE_WIDTH / 2, y: pos.y + nodeHeight(drill, node) };
+      const from = outputPosition(drill, node, null, "B");
       const to = { x: points.end.x + (index - (terminals.length - 1)/2) * 12, y: points.end.y - 22 };
       drawSynthetic(from, to);
     });
@@ -5598,9 +6169,10 @@
         body.appendChild(summary);
       } else {
         const runtime = runtimeCounterDisplay.get(`${drill.id}:${node.id}`);
-        const shownCount = runtime == null ? node.startCount : runtime;
+        const total = repeatsPreviousStep(drill, node);
+        const shownCount = runtime == null ? node.startCount + Number(total) : runtime;
         const countLabel = runtime == null
-          ? (shownCount === 1 ? "repetition" : "repetitions")
+          ? (total ? (shownCount === 1 ? "iteration" : "iterations") : (shownCount === 1 ? "repeat" : "repeats"))
           : "remaining";
         summary.innerHTML = `<span class="repeater-count-chip">${shownCount}</span><span class="repeater-count-label">${countLabel}</span>`;
         body.appendChild(summary);
@@ -5669,7 +6241,9 @@
     port.dataset.slot = slot;
     port.dataset.add = add ? "1" : "0";
     port.textContent = add ? "+" : slot === "A" ? "↻" : slot === "B" ? "✓" : "";
-    port.title = edge ? "Drag to reconnect; drop in empty space to remove" : "Drag to create connection";
+    if (slot === "A" || slot === "B") port.setAttribute("aria-label", slot === "A" ? "Repeat" : edge ? "Finish" : "Finish at END");
+    port.title = edge ? "Drag to reconnect; drop in empty space to remove"
+      : slot === "B" ? "Ends at END. Drag to connect to another step." : "Drag to create connection";
     port.addEventListener("pointerdown", onPortPointerDown);
     port.addEventListener("click", event => event.stopPropagation());
     return port;
@@ -5692,6 +6266,7 @@
     els.edgeLayer.appendChild(defs);
 
     const routed = [];
+    const layout = graphLayoutMap(drill);
 
     // Routing order is permanently tied to the edge array, never selection.
     drill.edges.forEach(edge => {
@@ -5699,14 +6274,22 @@
       const target = getNode(drill, edge.target);
       if (!source || !target) return;
       const from = outputPosition(drill, source, edge, edge.sourceSlot, false);
-      const targetPos = visualNodePosition(drill, target);
+      const targetPos = layout.get(target.id);
       const to = { x: targetPos.x + NODE_WIDTH / 2, y: targetPos.y };
+      const loopBack = source.type === "counter" && edge.sourceSlot === "A" && to.y <= from.y;
       const route = {
-        points: [from, to],
         path: `M ${from.x} ${from.y} C ${from.x} ${from.y + 52}, ${to.x} ${to.y - 52}, ${to.x} ${to.y}`,
         label: { x: (from.x + to.x) / 2 + 34, y: (from.y + to.y) / 2 },
       };
-      routed.push({ edge, source, route });
+      if (loopBack) {
+        const left = Math.min(...[...layout.values()]
+          .filter(position => position.y >= to.y && position.y <= from.y).map(position => position.x));
+        const x = Math.max(12, left - 46);
+        route.path = `M ${from.x} ${from.y} C ${from.x} ${from.y + 38}, ${x} ${from.y + 38}, ${x} ${from.y + 10}
+          L ${x} ${to.y - 24} Q ${x} ${to.y - 54}, ${to.x - 25} ${to.y - 34} Q ${to.x} ${to.y - 24}, ${to.x} ${to.y}`;
+        route.label = { x: x + 6, y: layout.get(source.id).y - 22 };
+      }
+      routed.push({ edge, source, route, loopBack });
     });
 
     // Painting order may change for emphasis, but routes do not.
@@ -5718,7 +6301,7 @@
       return (aSelected + aActive) - (bSelected + bActive);
     });
 
-    for (const { edge, source, route } of routed) {
+    for (const { edge, source, route, loopBack } of routed) {
       const group = svg("g", { "data-edge-id": edge.id, class: "edge-group" });
       const underlay = svg("path", { d: route.path, class: "edge-underlay" });
       const hit = svg("path", { d: route.path, class: "edge-hit" });
@@ -5735,8 +6318,9 @@
       labelParts.push(edgeTimingLabel(drill, edge));
       const label = labelParts.join(" · ");
       const width = Math.max(44, 15 + label.length * 7);
-      const rect = svg("rect", { x: String(route.label.x - width / 2), y: String(route.label.y - 11), width: String(width), height: "21", rx: "8", class: "edge-label-bg" });
-      const text = svg("text", { x: String(route.label.x), y: String(route.label.y + 4), class: "edge-label" });
+      const labelX = loopBack ? route.label.x + width / 2 : route.label.x;
+      const rect = svg("rect", { x: String(labelX - width / 2), y: String(route.label.y - 11), width: String(width), height: "21", rx: "8", class: "edge-label-bg" });
+      const text = svg("text", { x: String(labelX), y: String(route.label.y + 4), class: "edge-label" });
       text.textContent = label;
       group.append(rect, text);
 
@@ -5805,6 +6389,7 @@
   }
 
   function edgeTimingLabel(drill, edge) {
+    if (inheritsRepeaterTiming(getNode(drill, edge.source), edge)) return "Use incoming timing";
     if (edge.timingMode !== "adaptive") return `M: ${fmt(edge.delaySeconds, 2)}s`;
     const range = edgeTimingRange(drill, edge);
     if (!range) return "A: dynamic";
@@ -6088,6 +6673,19 @@
     return { x: baseX, y: baseY };
   }
 
+  function repeaterInsertion(drill, selectedEdge) {
+    const isRepeatable = node => isBallNode(node) || node?.type === "drill";
+    if (selectedEdge) {
+      const source = getNode(drill, selectedEdge.source);
+      return isRepeatable(source) ? { source, edge: selectedEdge } : null;
+    }
+    const selectedNode = selection?.kind === "node" ? getNode(drill, selection.id) : null;
+    const source = selectedNode || drill.nodes.at(-1);
+    if (!isRepeatable(source)) return null;
+    const paths = outgoing(drill, source.id);
+    return paths.length <= 1 ? { source, edge: paths[0] } : null;
+  }
+
   function addNode(type, draft = {}) {
     if (!activeDrillEditable()) { toast("Copy this built-in preset to My drills before editing it."); return null; }
     let drill = activeDrill();
@@ -6121,6 +6719,7 @@
     }
 
     const selectedEdge = selection?.kind === "edge" ? getEdge(drill, selection.id) : null;
+    const repeat = node.type === "counter" ? repeaterInsertion(drill, selectedEdge) : null;
     const mostRecentlyCreatedNode = drill.nodes.at(-1) || null;
     const previousStartNode = getNode(drill, drill.startNodeId);
     const placement = findFreeNodePosition(drill, node);
@@ -6139,6 +6738,12 @@
       if (previousStartNode) connect(node, previousStartNode);
     } else if (!drill.startNodeId) {
       drill.startNodeId = node.id;
+    } else if (repeat) {
+      const finishTarget = repeat.edge && getNode(drill, repeat.edge.target);
+      if (repeat.edge) repeat.edge.target = node.id;
+      else connect(repeat.source, node);
+      connect(node, repeat.source, "A");
+      if (finishTarget) connect(node, finishTarget, "B");
     } else if (selectedEdge) {
       const oldTarget = selectedEdge.target;
       selectedEdge.target = node.id;
@@ -6185,14 +6790,25 @@
     if (type === "random") {
       els.addNodeConfigPanel.innerHTML = `<label class="field"><span>Name</span><input id="newNodeNameField" type="text" maxlength="90" value="Weighted random"></label><p class="helper">After creating it, add branches from the node or use + with the random node selected.</p><div class="dialog-action-row"><button id="cancelCreateNodeBtn" class="button ghost" type="button">Cancel</button><button id="confirmCreateNodeBtn" class="button primary" type="button">Add random choice</button></div>`;
     } else if (type === "counter") {
-      els.addNodeConfigPanel.innerHTML = `<label class="field"><span>Name</span><input id="newNodeNameField" type="text" maxlength="90" value="Repeater"></label><label class="field"><span>Starting repetitions</span><input id="newCounterStartField" type="number" min="0" max="100000" step="1" value="2"></label><div class="dialog-action-row"><button id="cancelCreateNodeBtn" class="button ghost" type="button">Cancel</button><button id="confirmCreateNodeBtn" class="button primary" type="button">Add repeater</button></div>`;
+      const drill = activeDrill();
+      const edge = selection?.kind === "edge" && drill ? getEdge(drill, selection.id) : null;
+      const repeat = drill && repeaterInsertion(drill, edge);
+      const finish = repeat?.edge && getNode(drill, repeat.edge.target);
+      els.addNodeDialogSubtitle.textContent = repeat
+        ? `Repeat from “${repeat.source.label}”, then go to ${finish ? `“${finish.label}”` : "END"}.`
+        : "Select a shot, serve or sub-drill in the graph to wire its repeat path automatically.";
+      els.addNodeConfigPanel.innerHTML = `<label class="field"><span>Name</span><input id="newNodeNameField" type="text" maxlength="90" value="Repeater"></label><label class="field"><span>${repeat ? "Total iterations" : "Repeat count"}</span><input id="newCounterStartField" data-total="${Boolean(repeat)}" type="number" min="${repeat ? 1 : 0}" max="100000" step="1" value="2"></label>${repeat ? '<p class="helper">Includes the first visit to the step.</p>' : ""}<div class="dialog-action-row"><button id="cancelCreateNodeBtn" class="button ghost" type="button">Cancel</button><button id="confirmCreateNodeBtn" class="button primary" type="button">Add repeater</button></div>`;
     } else {
       els.addNodeConfigPanel.innerHTML = `<label class="field"><span>Name</span><input id="newNodeNameField" type="text" maxlength="90" value="Sub-drill"></label><label class="field"><span>Reusable drill</span><select id="newReferencedDrillField">${drillOptions(null, activeDrill()?.id)}</select></label><div class="dialog-action-row"><button id="cancelCreateNodeBtn" class="button ghost" type="button">Cancel</button><button id="confirmCreateNodeBtn" class="button primary" type="button">Add sub-drill</button></div>`;
     }
     $("cancelCreateNodeBtn")?.addEventListener("click", () => { els.addNodeDialog.close(); });
     $("confirmCreateNodeBtn")?.addEventListener("click", () => {
       const draft = { label: $("newNodeNameField")?.value?.trim() || titles[type] };
-      if (type === "counter") draft.startCount = finite($("newCounterStartField")?.value, 2);
+      if (type === "counter") {
+        const field = $("newCounterStartField");
+        const offset = Number(field.dataset.total === "true");
+        draft.startCount = clamp(field.value, offset, 100000, 2) - offset;
+      }
       if (type === "drill") draft.referencedDrillId = $("newReferencedDrillField")?.value || null;
       addNode(type, draft);
       els.addNodeDialog.close();
@@ -6707,6 +7323,7 @@
   }
 
   function counterInspectorHtml(drill, node) {
+    const offset = Number(repeatsPreviousStep(drill, node));
     const a = edgeForSlot(drill, node.id, "A");
     const b = edgeForSlot(drill, node.id, "B");
     const checkRows = drill.nodes
@@ -6720,7 +7337,7 @@
 
     return `
       <div class="counter-state-card">If repetitions remain: subtract 1 and take Repeat. Otherwise reset to the starting value and take Finish. Repeater state resets for every set and every sub-drill call.</div>
-      <label class="field"><span>Starting repetitions</span><input id="counterStartField" type="number" min="0" max="100000" step="1" value="${node.startCount}"></label>
+      <label class="field"><span>${offset ? "Total iterations" : "Repeat count"}</span><input id="counterStartField" type="number" min="${offset}" max="${100000 + offset}" step="1" value="${node.startCount + offset}"></label>
       <section class="connection-section">
         <h3>Repeat output</h3>
         ${counterConnectionRowHtml(drill, node, a, "A")}
@@ -7384,7 +8001,10 @@
   }
 
   function bindCounterInspector(drill, node) {
-    bindNumberField("counterStartField", value => node.startCount = Math.max(0, Math.round(finite(value, 0))));
+    bindNumberField("counterStartField", value => {
+      const offset = Number(repeatsPreviousStep(drill, node));
+      node.startCount = Math.round(clamp(value, offset, 100000 + offset, offset)) - offset;
+    });
     els.inspectorContent.querySelectorAll("[data-clear-node]").forEach(input => input.addEventListener("change", () => {
       const id = input.dataset.clearNode;
       if (input.checked && !node.clearOnNodeIds.includes(id)) node.clearOnNodeIds.push(id);
@@ -7488,7 +8108,7 @@
       ${source?.type === "counter" ? `<div class="counter-state-card">Repeater output: ${edge.sourceSlot === "A" ? "Repeat" : "Finish"}</div>` : ""}
       <label class="field"><span>Target node</span><select id="edgeInspectorTarget">${nodeOptions(drill, edge.target, false)}</select></label>
       ${source?.type === "random" ? `<label class="field"><span>Relative weight</span><input id="edgeInspectorWeight" type="number" min=".01" max="100000" step=".01" value="${edge.weight}"></label>` : ""}
-      <div class="landing-card"><strong>Edge timing</strong><br>Adaptive uses the exact varied balls and active player model. Manual keeps a constant feed interval. Long delays are safely split across controller and robot timing.</div>
+      <div class="landing-card"><strong>Edge timing</strong><br>${source?.type === "counter" ? "The default repeater output carries the incoming timing to the next ball. A custom timing setting replaces that interval." : "Adaptive uses the exact varied balls and active player model. Manual keeps a constant feed interval. Long delays are safely split across controller and robot timing."}</div>
       <label class="field"><span>Delay model</span><select id="edgeInspectorTimingMode"><option value="adaptive"${edge.timingMode === "adaptive" ? " selected" : ""}>Adaptive Auto</option><option value="manual"${edge.timingMode !== "adaptive" ? " selected" : ""}>Manual</option></select></label>
       <label id="edgeInspectorManualField" class="field"${edge.timingMode === "adaptive" ? " hidden" : ""}><span>Manual delay</span><span class="input-with-unit"><input id="edgeInspectorDelay" type="number" min="0" max="3600" step=".05" value="${edge.delaySeconds}"><small>s</small></span></label>
       <label id="edgeInspectorAutoField" class="field"${edge.timingMode === "adaptive" ? "" : " hidden"}><span>Timing speed</span><span class="input-with-unit"><input id="edgeInspectorAutoSpeed" type="number" min="50" max="200" step="5" value="${clamp(edge.autoSpeedPct,50,200,100)}"><small>%</small></span><small>One simple adjustment: higher is faster. Current estimate ${edgeTimingLabel(drill, edge)}.</small></label>
@@ -7573,11 +8193,7 @@
     }
     drill.nodes.filter(node => !reachable.has(node.id)).forEach(node => warnings.push(`“${node.label}” is unreachable.`));
 
-    // START and END are structural editor concepts. START maps to startNodeId; END is
-    // represented by at least one reachable node with no outgoing connection. Keeping
-    // END implicit preserves the compact execution format while preventing drills that
-    // can only cycle forever.
-    const reachableTerminal = drill.nodes.some(node => reachable.has(node.id) && outgoing(drill, node.id).length === 0);
+    const reachableTerminal = drill.nodes.some(node => reachable.has(node.id) && endsAtImplicitEnd(drill, node));
     if (drill.nodes.length && !reachableTerminal) errors.push("At least one reachable path must finish at END.");
 
     return { valid: errors.length === 0, errors, warnings, trajectoryWarnings, messages: [...errors, ...warnings] };
@@ -10423,6 +11039,7 @@
   function requestImmediateLiveRetune() {
     liveTuningRevision += 1;
     if (!playbackRunning || calibrationTestRunning) return;
+    drillRecordingEvent("shot-live-tuning", { revision:liveTuningRevision, tuning:liveTuning });
     liveRetunePending = true;
     if (liveRetuneTimer) clearTimeout(liveRetuneTimer);
     liveRetuneTimer = setTimeout(() => {
@@ -10537,17 +11154,12 @@
     if (!shot.variation?.enabled) return { params: baseParams, result: null };
     const entry = variationCacheEntry(shot, baseParams, runtime);
     if (!entry?.prepared?.ok) return { params: null, error: entry?.prepared?.reason || "Variation preparation failed." };
-    const result = ShotVariation.sample(entry.prepared, entry.evaluate, shotVariationRng, {
-      attempts: 5,
-      maxIterations: 7,
-      landingToleranceM: .012,
-      clearanceToleranceM: .004,
-    });
+    const result = ShotVariation.sample(entry.prepared, entry.evaluate, shotVariationRng, SHOT_VARIATION_SOLVER_OPTIONS);
     return result
       ? { params: result.params, result }
       : { params: null, error: shot.variation.mode === "launch"
-        ? "No valid shot exists inside the requested launch intervals."
-        : "No valid shot exists inside the requested position, clearance, speed, and spin intervals." };
+        ? "Could not find a playable shot inside the requested launch intervals."
+        : "Could not solve a shot inside the requested landing, clearance, speed, and spin ranges." };
   }
 
   function profileShotVariation(node, count = 12) {
@@ -10559,12 +11171,8 @@
       feasibleSamples: variationFeasibleSamples(node, node.variation),
     });
     if (!prepared.ok) return { ok: false, reason: prepared.reason };
-    const batch = ShotVariation.sampleMany(prepared, Math.max(1, Math.min(100, Math.round(count))), environment.evaluate, ShotVariation.createRng(0x51f15e), {
-      attempts: 5,
-      maxIterations: 7,
-      landingToleranceM: .012,
-      clearanceToleranceM: .004,
-    });
+    const batch = ShotVariation.sampleMany(prepared, Math.max(1, Math.min(100, Math.round(count))),
+      environment.evaluate, ShotVariation.createRng(0x51f15e), SHOT_VARIATION_SOLVER_OPTIONS);
     const elapsedMs = performance.now() - started;
     return {
       ok: batch.results.length > 0,
@@ -10584,6 +11192,12 @@
     return edge.timingMode === "adaptive"
       ? adaptiveTimingSpec(edge.autoSpeedPct)
       : manualTimingSpec(edge.delaySeconds);
+  }
+
+  function inheritsRepeaterTiming(source, edge) {
+    return source?.type === "counter" && (edge.timingMode === "adaptive"
+      ? finite(edge.autoSpeedPct, 100) === 100
+      : finite(edge.delaySeconds, 0) === 0);
   }
 
   function initialTimingForDrill(drill) {
@@ -10679,10 +11293,16 @@
         }
       }
 
-      if (!edge) return { ok: true, reason: "Flow ended", pendingDelay, pendingTiming };
+      if (!edge) {
+        // A repeater that exits to END has no next ball to receive the interval.
+        if (node.type === "counter") return { ok: true, reason: "Flow ended", pendingDelay: 0, pendingTiming: null };
+        return { ok: true, reason: "Flow ended", pendingDelay, pendingTiming };
+      }
       // Store the drill's raw delay. Pace tuning is applied when the execution
       // plan is built, just like speed/spin/clearance tuning.
-      if (edge.timingMode === "adaptive") {
+      if (inheritsRepeaterTiming(node, edge)) {
+        pendingTiming ??= adaptiveTimingSpec(100);
+      } else if (edge.timingMode === "adaptive") {
         pendingTiming = adaptiveTimingSpec(edge.autoSpeedPct);
         pendingDelay = 0;
       } else if (finite(edge.delaySeconds, 0) > 0 || !pendingTiming) {
@@ -10826,6 +11446,9 @@
       const variation = baseShot.skipRuntimeAdjustments
         ? { params: adjusted.params, result: null }
         : variedShotParams(runtimeVariationShot, adjusted.params, true);
+      if (variation.error) {
+        throw new Error(`“${baseShot.label}”: ${variation.error}`);
+      }
       const shot = {
         ...baseShot,
         params: { ...(variation.params || adjusted.params) },
@@ -10839,7 +11462,6 @@
       shot.timingContact = timingContactForShot(shot, runtimePrediction);
       if (adjusted.warnings?.length) warnings.push(...adjusted.warnings.map(message => `“${shot.label}”: ${message}`));
       if (!adjusted.feasible) warnings.push(`“${shot.label}”: the requested pose/live adjustment could not preserve its modeled landing closely enough; the closest representable result will be sent.`);
-      if (variation.error) warnings.push(`“${shot.label}”: ${variation.error} The nominal adjusted shot will be sent instead.`);
       const trajectoryWarning = trajectoryPlanWarning(shot.label, runtimePrediction);
       if (trajectoryWarning) warnings.push(trajectoryWarning);
       const preflight = robotShotPreflight(shot);
@@ -11259,6 +11881,7 @@
 
   async function startPlayback(options) {
     options = options || {};
+    if (playbackRunning || drillRecordingRun || stopPromise) return;
     analysisLog("playback-request", { action:"start", drillId:activeDrill()?.id || null, purpose:options.purpose || "run" });
     els.runStatus.textContent = "Checking drill and robot…";
     if (calibrationTestRunning) { els.runStatus.textContent = "Stop the calibration test shot first"; toast("Stop the calibration test shot first."); return; }
@@ -11301,7 +11924,7 @@
     }
     if (!robot) { els.runStatus.textContent = "Robot controller unavailable"; toast("Robot controller module did not load."); return; }
     if (!robot.connected || !robot.authenticated) {
-      els.runStatus.textContent = "Connect Nova to start the drill";
+      els.runStatus.textContent = "Looking for Nova…";
       requestRobotConnection(options.purpose === "balanced-dataset" ? "Record dataset" : "Play drill", () => startPlayback(options));
       return;
     }
@@ -11312,6 +11935,27 @@
       } catch (error) {
         els.runStatus.textContent = `Could not prepare playback: ${error.message}`;
         toast(error.message);
+        return;
+      }
+    }
+    if (playbackRunning || drillRecordingRun || stopPromise) return;
+
+    let recording = null;
+    const requested = options.drillRecording || (options.useDrillRecording && drillRecordingArmed ? drillRecordingConfig : null);
+    if (requested && Object.values(requested.streams).some(Boolean)) {
+      try {
+        recording = await prepareDrillRecording(drill, requested, options);
+      } catch (error) {
+        els.runStatus.textContent = error.message;
+        if (!options.automation && error.message !== "Recording setup canceled.") {
+          askConfirm("Recording couldn’t start", error.message,
+            () => { if (activeDrill()?.id === drill.id) void startPlayback({ ...options, useDrillRecording:false, drillRecording:null }); },
+            { actionLabel:"Run anyway", actionClass:"primary" });
+        }
+        return;
+      }
+      if (recording.stopRequested || !robot.connected || !robot.authenticated || activeDrill()?.id !== drill.id) {
+        await finishDrillRecording(recording, recording.endReason || "canceled");
         return;
       }
     }
@@ -11609,6 +12253,10 @@
       }
     } catch (error) {
       analysisLog("playback-error", { message:error.message });
+      if (recording && !recording.endReason) {
+        recording.endReason = "playback-error";
+        recording.manifest.error ||= error.message;
+      }
       if (options.purpose === "balanced-dataset" && !shotDatasetRequestedFinishReason) shotDatasetRequestedFinishReason = "playback-error";
       if (token === playbackToken && playbackRunning) {
         els.runStatus.textContent = `Stopped: ${error.message}`;
@@ -11633,6 +12281,10 @@
         try { await options.onFinished(); }
         catch (error) { analysisLog("playback-finish-callback-error", { message:error.message }); }
       }
+      if (recording) {
+        if (stopPromise) await stopPromise;
+        await finishDrillRecording(recording, recording.endReason || "completed");
+      }
     }
   }
   async function waitWithStatus(seconds, token, prefix) {
@@ -11654,6 +12306,11 @@
 
   async function stopPlayback() {
     if (stopPromise) return stopPromise;
+    const recording = playbackRunning ? drillRecordingRun : null;
+    if (drillRecordingRun && drillRecordingRun.status !== "finalizing") {
+      drillRecordingRun.stopRequested = true;
+      if (playbackRunning) drillRecordingRun.endReason ||= "stopped";
+    }
     const hadCalibrationTest = calibrationTestRunning;
     const needsRobotStop = Boolean(robot?.connected && robot.authenticated && robot.wireState !== 3 && robot.wireState !== 0 && robot.wireState != null);
     if (!playbackRunning && !calibrationTestRunning && !needsRobotStop) return;
@@ -11679,6 +12336,10 @@
           await robot.stopAndWaitFree();
           els.runStatus.textContent = "Stopped · Nova Ready";
         } catch (error) {
+          if (recording) {
+            recording.endReason = "robot-stop-unconfirmed";
+            recording.manifest.error ||= error.message;
+          }
           els.runStatus.textContent = `Stop not confirmed: ${error.message}`;
           toast("Nova did not confirm Ready after Stop. Keep the physical power switch accessible.");
           robot.log(`Stop not confirmed: ${error.message}`, "error");
@@ -11695,14 +12356,20 @@
       renderCalibrationTestShotPanel();
       if (robot?.connected) noteRobotUse();
     }
+    if (recording) await finishDrillRecording(recording, recording.endReason || "stopped");
   }
 
   function updatePlayButton() {
-    const active = playbackRunning || calibrationTestRunning || calibrationFeedRunning || robotIsActive();
+    const active = playbackRunning || calibrationTestRunning || calibrationFeedRunning || robotIsActive() || drillRecordingFixture === "locked";
     const stopping = robot?.phase === "stopping";
-    els.playBtn.classList.toggle("running", active || stopping);
-    els.playIcon.textContent = active || stopping ? "■" : "▶";
-    els.playText.textContent = stopping ? "Stopping…" : active ? "Stop" : "Play";
+    const preparing = drillRecordingRun?.status === "preparing";
+    const finalizing = drillRecordingRun?.status === "finalizing";
+    els.playBtn.classList.toggle("running", active || stopping || preparing);
+    els.playIcon.textContent = active || stopping || preparing ? "■" : "▶";
+    els.playText.textContent = stopping ? "Stopping…" : finalizing ? "Saving…" : active || preparing ? "Stop" : "Play";
+    els.playBtn.disabled = finalizing;
+    $("playOnceBtn").disabled = active || stopping || Boolean(drillRecordingRun);
+    renderDrillRecording();
     renderShotAnalysisControls();
   }
 
@@ -11791,8 +12458,13 @@
         }
       }
       if (!edge) return { ok: true, reason: `Set ended after “${node.label}”.` };
+      if (inheritsRepeaterTiming(node, edge)) {
+        node = getNode(drill, edge.target);
+        continue;
+      }
       if (edge.timingMode === "adaptive") {
-        context.events.push({ kind: "delay", title: edgeTimingLabel(drill, edge), detail: `Adaptive before ${getNode(drill, edge.target)?.label || "next node"} · exact delay is computed from the sampled balls` });
+        const target = getNode(drill, edge.target);
+        context.events.push({ kind: "delay", title: edgeTimingLabel(drill, edge), detail: `Adaptive before ${isBallNode(target) ? target.label : "the next ball"} · exact delay is computed from the sampled balls` });
       } else {
         const effectiveDelay = tunedDelaySeconds(edge.delaySeconds);
         if (effectiveDelay > 0) {
@@ -12186,10 +12858,32 @@
     pendingRobotAction = typeof continuation === "function" ? continuation : null;
     if (els.robotDialogContext) {
       els.robotDialogContext.hidden = false;
-      els.robotDialogContext.textContent = `${pendingRobotReason} needs a Nova connection. Connect once and the app will continue automatically.`;
+      els.robotDialogContext.textContent = robotConnectAttempt
+        ? `Connecting to Nova for ${pendingRobotReason.toLowerCase()}…`
+        : `Looking for a nearby Nova for ${pendingRobotReason.toLowerCase()}…`;
     }
     updateRobotUI();
-    if (!els.robotDialog.open) els.robotDialog.showModal();
+    if (!robotConnectAttempt) {
+      // Native Android connects a single nearby Nova automatically and asks
+      // for a choice when several are found. Browsers open their BLE picker.
+      robotConnectAttempt = robot.connect().then(async () => {
+        if (!robot.connected || !robot.authenticated) throw new Error("Nova did not finish connecting.");
+        armRobotIdleStop();
+        noteRobotUse();
+        const continuation = pendingRobotAction;
+        clearPendingRobotAction();
+        if (els.robotDialog.open) els.robotDialog.close();
+        if (continuation) await continuation();
+      }).catch(error => {
+        const message = error instanceof Error ? error.message : String(error);
+        if (els.robotDialogContext) {
+          els.robotDialogContext.hidden = false;
+          els.robotDialogContext.textContent = `${pendingRobotReason || "This action"} needs a Nova connection. ${message} You can try Connect Nova manually.`;
+        }
+        updateRobotUI();
+        if (!els.robotDialog.open) els.robotDialog.showModal();
+      }).finally(() => { robotConnectAttempt = null; });
+    }
     return false;
   }
 
@@ -12556,6 +13250,10 @@
     robotIdleStopIssued = false;
     renderRobotIdleSettings();
     if (event.detail?.expected) return;
+    if (drillRecordingRun) {
+      drillRecordingRun.endReason ||= "robot-disconnected";
+      drillRecordingRun.stopRequested = true;
+    }
     if (shotDatasetCaptureRunning) shotDatasetRequestedFinishReason = "robot-disconnected";
     if (playbackRunning || calibrationTestRunning) {
       const wasCalibrationTest = calibrationTestRunning;
@@ -12659,6 +13357,43 @@
     els.editorRunBtn?.addEventListener("click", () => navigateApp("run", { push: true }));
     els.runDrillMenuBtn?.addEventListener("click", openDrillDetails);
     els.drillDetailsBtn?.addEventListener("click", openDrillDetails);
+    $("recordAllBtn").addEventListener("click", () => updateDrillRecordingConfig({
+      ...drillRecordingConfig, streams:Object.fromEntries(DRILL_RECORDING_STREAMS.map(key => [key, true])),
+    }, true));
+    $("recordSelectedBtn").addEventListener("click", () => updateDrillRecordingConfig(drillRecordingConfig, true));
+    $("recordOffBtn").addEventListener("click", () => updateDrillRecordingConfig(drillRecordingConfig, false));
+    $("drillRecordingFields").addEventListener("change", event => {
+      const stream = event.target.dataset.drillCapture;
+      if (stream) {
+        const streams = { ...drillRecordingConfig.streams, [stream]:event.target.checked };
+        updateDrillRecordingConfig({ ...drillRecordingConfig, streams }, Object.values(streams).some(Boolean));
+      } else if (event.target === $("drillRecordingProfile")) {
+        updateDrillRecordingConfig({ ...drillRecordingConfig, profile:event.target.value }, drillRecordingArmed);
+      }
+    });
+    $("drillCameraPreviewBtn").addEventListener("click", () => { void openDrillCameraPreview(); });
+    $("closeDrillCameraPreviewBtn").addEventListener("click", () => $("drillCameraPreviewDialog").close());
+    $("drillCameraPreviewDialog").addEventListener("close", () => { void closeDrillCameraPreview(); });
+    $("drillRecordingExportBtn").addEventListener("click", () => {
+      if (drillRecordingSettingsLocked() || !lastDrillRecording?.stored) return;
+      const { id, manifest, stored } = lastDrillRecording;
+      globalThis.NativeApp.exportDrillRecording(id, JSON.stringify(manifest, null, 2),
+        JSON.stringify(manifest.files.filter(file => file.sourceName !== stored)));
+    });
+    $("recordingStorageBtn").addEventListener("click", () => {
+      renderRecordingStorage();
+      $("recordingStorageDialog").showModal();
+    });
+    $("closeRecordingStorageBtn").addEventListener("click", () => $("recordingStorageDialog").close());
+    $("chooseRecordingFolderBtn").addEventListener("click", () => {
+      if (!drillRecordingSettingsLocked()) globalThis.NativeApp?.chooseDrillRecordingFolder?.();
+    });
+    $("useAutomaticRecordingStorageBtn").addEventListener("click", () => {
+      if (drillRecordingSettingsLocked()) return;
+      const settings = nativeJson("useAutomaticDrillStorage");
+      if (settings?.error) toast(settings.error);
+      renderRecordingStorage(settings);
+    });
     els.inspectorBackBtn?.addEventListener("click", closeInspectorScreen);
     els.inspectorDeleteBtn?.addEventListener("click", () => deleteSelection());
 
@@ -12845,8 +13580,12 @@
       // activations remain available, including an intentional immediate Stop.
       if (event.detail > 1) return;
       if (calibrationFeedRunning) void stopGuidedFeed();
-      else if (playbackRunning || calibrationTestRunning || robotIsActive()) void stopPlayback();
-      else void startPlayback();
+      else if (playbackRunning || calibrationTestRunning || robotIsActive() || drillRecordingRun) void stopPlayback();
+      else void startPlayback({ useDrillRecording:true });
+    });
+    $("playOnceBtn").addEventListener("click", event => {
+      if (event.detail > 1 || calibrationFeedRunning || robotIsActive()) return;
+      void startPlayback({ useDrillRecording:true, finiteSets:1 });
     });
 
     els.calibrationBtn.addEventListener("click", () => openCalibrationWorkspace("guided"));
@@ -13024,6 +13763,11 @@
     els.shotAnalysisDialog?.querySelector(".shot-analysis-frame")?.addEventListener("scroll", updateNativeCameraViewport, { passive:true });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") setTimeout(() => { void recoverShotAnalysisCamera("visibility-resume"); }, 150);
+      else if (drillRecordingRun?.status === "recording") {
+        drillRecordingRun.endReason ||= "app-hidden";
+        if (drillRecordingRun.manifest.captureOnly) void automationStopDrillRecording();
+        else void stopPlayback();
+      }
     });
     window.addEventListener("pageshow", () => { setTimeout(() => { void recoverShotAnalysisCamera("pageshow"); }, 150); });
     const emergencyPageExit = () => {
@@ -13044,7 +13788,8 @@
   }
 
   const VISUAL_FIXTURE_NAMES = Object.freeze([
-    "library", "run", "run-ball", "editor-graph", "add-node", "add-random", "add-repeat",
+    "library", "run", "run-ball", "drill-recording-off", "drill-recording-on", "drill-recording-locked", "recording-storage",
+    "editor-graph", "add-node", "add-random", "add-repeat",
     "add-subdrill", "shot-intuitive", "shot-manual", "serve-intuitive",
     "pose-calibration", "robot", "calibration", "shot-calibration", "skill-add", "skill-add-proposal", "skill-custom", "skill-custom-overview", "skill-quality-report",
     "skill-forehand-loop",
@@ -13055,6 +13800,8 @@
   function prepareVisualFixtureScroll(name) {
     const target = name === "editor-graph"
       ? els.graphViewport
+      : name === "recording-storage"
+        ? $("recordingStorageDialog")
       : name === "shot-intuitive" || name === "shot-manual" || name === "serve-intuitive"
         ? els.inspectorContent
         : ["add-node", "add-random", "add-repeat", "add-subdrill"].includes(name)
@@ -13070,7 +13817,7 @@
     const requestedPage = Math.max(0, Number(new URLSearchParams(location.search).get("visualScrollPage")) || 0);
     const pageHeight = Math.max(1, target.clientHeight);
     const start = name === "editor-graph" ? target.scrollTop : 0;
-    const rootScreen = name === "skill-forehand-loop-practice-1"
+    const rootScreen = name === "skill-forehand-loop-practice-1" || name.startsWith("drill-recording-")
       ? els.runScreen
       : name === "skill-forehand-loop" || name.startsWith("skill-forehand-loop-")
       ? els.libraryScreen
@@ -13112,6 +13859,8 @@
   function showVisualFixture(name) {
     if (!VISUAL_FIXTURE_NAMES.includes(name)) throw new Error(`Unknown visual fixture: ${name}`);
     document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
+    drillRecordingFixture = "";
+    recordingStorageFixture = name === "recording-storage";
     document.body.classList.remove("details-open", "ball-details");
     selection = null;
     inspectorOpen = false;
@@ -13180,6 +13929,19 @@
       renderAll();
       document.body.dataset.visualBuiltinCount = String(builtInCatalog.drills.length);
       document.body.dataset.visualBuiltinIndex = String(builtInCatalog.drills.indexOf(fixtureDrill));
+    } else if (name.startsWith("drill-recording-")) {
+      selectBuiltIn("Drill: Forehand / backhand alternating");
+      drillRecordingFixture = name.slice("drill-recording-".length);
+      drillRecordingArmed = drillRecordingFixture !== "off";
+      drillRecordingConfig = drillRecordingOptions({
+        streams:Object.fromEntries(DRILL_RECORDING_STREAMS.map(key => [key, drillRecordingArmed])),
+      });
+      navigateApp("run", { push:false });
+      renderAll();
+      updatePlayButton();
+    } else if (name === "recording-storage") {
+      navigateApp("robot", { push:false });
+      $("recordingStorageBtn").click();
     } else if (name === "run-ball") {
       selectBuiltIn("Drill: Variable topspin rally");
       navigateApp("run", { push: false });
@@ -13480,7 +14242,7 @@
           operation.phase = "still-" + (item.index + 1) + "-of-" + operation.plan.length;
           operation.updatedAt = new Date().toISOString();
           const captureId = id + "-" + mode + "-" + String(item.index + 1).padStart(2, "0");
-          const pending = nativeCameraCommand("captureNativeCalibrationStill", "still-captured", captureId, JSON.stringify({ ...item, focusDistanceDiopters }));
+          const pending = nativeCameraCommand("captureNativeCalibrationStill", "still-captured", captureId, JSON.stringify({ ...item, focusDistanceDiopters, unrotated:true }));
           operation.activeRequestId = activeNativeCalibrationRequestId;
           const detail = await pending;
           operation.activeRequestId = "";
@@ -13736,6 +14498,9 @@
       connectRobot:automationConnectRobot,
       startDataset:automationStartDataset,
       stopDataset:automationStopDataset,
+      startDrillRecording:automationStartDrillRecording,
+      stopDrillRecording:automationStopDrillRecording,
+      drillRecordingStatus,
       runCameraSweepCase:automationRunCameraSweepCase,
       startCameraSweepCase:automationStartCameraSweepCase,
       cameraSweepStatus:automationCameraSweepStatus,

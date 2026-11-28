@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.DocumentsContract;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -32,13 +33,15 @@ final class NativeExportManager {
 
     private final Activity activity;
     private final NativeCameraManager camera;
+    private final NativeDrillStorage drillStorage;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private PendingExport pending;
 
-    NativeExportManager(Activity activity, NativeCameraManager camera) {
+    NativeExportManager(Activity activity, NativeCameraManager camera, NativeDrillStorage drillStorage) {
         this.activity = activity;
         this.camera = camera;
+        this.drillStorage = drillStorage;
     }
 
     void exportText(String filename, String mimeType, String content) {
@@ -65,28 +68,31 @@ final class NativeExportManager {
     }
 
     void exportDataset(String filename, String manifestJson, String mediaJson) {
+        exportDataset(filename, manifestJson, mediaJson, activity.getCacheDir());
+    }
+
+    void exportRecording(String id, String manifestJson, String mediaJson) {
+        Uri archive = drillStorage.archive(id);
+        if (archive != null) {
+            requestDestination(new PendingExport(null, archive, safeFilename(id + ".zip"), false), "application/zip");
+            return;
+        }
+        File manifest = camera.mediaFile(id + "-manifest.json");
+        if (manifest == null) {
+            showError("The recording storage is unavailable", null);
+            return;
+        }
+        exportDataset(id + ".zip", manifestJson, mediaJson, manifest.getParentFile());
+    }
+
+    private void exportDataset(String filename, String manifestJson, String mediaJson, File temporaryDirectory) {
         mainHandler.post(() -> Toast.makeText(activity, "Preparing dataset ZIP…", Toast.LENGTH_SHORT).show());
         executor.execute(() -> {
             File zip = null;
             try {
-                zip = temporaryFile(filename);
+                zip = new File(temporaryDirectory, "export-" + System.nanoTime() + "-" + safeFilename(filename));
                 JSONArray media = new JSONArray(mediaJson == null ? "[]" : mediaJson);
-                Set<String> archiveNames = new HashSet<>();
-                try (ZipOutputStream output = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(zip)))) {
-                    // Camera MP4/JPEG files are already compressed. Deflating them again
-                    // delays the Save dialog without materially shrinking the dataset.
-                    output.setLevel(Deflater.NO_COMPRESSION);
-                    addBytes(output, archiveNames, "manifest.json", (manifestJson == null ? "{}" : manifestJson).getBytes(StandardCharsets.UTF_8));
-                    for (int index = 0; index < media.length(); index += 1) {
-                        JSONObject entry = media.optJSONObject(index);
-                        if (entry == null) continue;
-                        File source = camera.mediaFile(entry.optString("sourceName"));
-                        if (source == null || source.length() <= 0) {
-                            throw new IllegalStateException("A requested capture file is missing: " + entry.optString("archiveName"));
-                        }
-                        addFile(output, archiveNames, safeArchiveName(entry.optString("archiveName")), source);
-                    }
-                }
+                writeDataset(new FileOutputStream(zip), manifestJson == null ? "{}" : manifestJson, media);
                 requestDestination(zip, filename, "application/zip", true);
             } catch (Exception error) {
                 if (zip != null) zip.delete();
@@ -95,18 +101,77 @@ final class NativeExportManager {
         });
     }
 
+    void archiveRecording(String requestId, String id, String manifestJson, String mediaJson) {
+        executor.execute(() -> {
+            JSONObject detail = new JSONObject();
+            Uri archive = null;
+            boolean retained = false;
+            try {
+                detail.put("requestId", requestId);
+                NativeDrillStorage.Run run = drillStorage.activeRun(id);
+                if (run == null || run.folder() == null) throw new IllegalStateException("No recording folder is selected.");
+                JSONArray media = new JSONArray(mediaJson);
+                archive = drillStorage.createArchive(run);
+                if (archive == null) throw new IllegalStateException("The selected folder could not create the recording ZIP.");
+                writeDataset(activity.getContentResolver().openOutputStream(archive, "w"), manifestJson, media);
+                drillStorage.rememberArchive(id, archive);
+                retained = true;
+                for (int index = 0; index < media.length(); index++) {
+                    String name = media.getJSONObject(index).getString("sourceName");
+                    if (run.contains(name)) camera.deleteStoredMedia(name);
+                }
+                camera.deleteStoredMedia(id + "-manifest.json");
+                detail.put("type", "drill-recording-archived");
+                detail.put("archiveName", id + ".zip");
+            } catch (Exception error) {
+                if (archive != null && !retained) {
+                    try { DocumentsContract.deleteDocument(activity.getContentResolver(), archive); }
+                    catch (Exception ignored) {}
+                }
+                try {
+                    detail.put("type", "error");
+                    detail.put("message", error.getMessage());
+                } catch (Exception ignored) {}
+            }
+            camera.emit(detail);
+        });
+    }
+
+    private void writeDataset(OutputStream stream, String manifestJson, JSONArray media) throws Exception {
+        if (stream == null) throw new IllegalStateException("The selected destination is unavailable.");
+        Set<String> archiveNames = new HashSet<>();
+        try (ZipOutputStream output = new ZipOutputStream(new BufferedOutputStream(stream))) {
+            output.setLevel(Deflater.NO_COMPRESSION);
+            addBytes(output, archiveNames, "manifest.json", manifestJson.getBytes(StandardCharsets.UTF_8));
+            for (int index = 0; index < media.length(); index++) {
+                JSONObject entry = media.getJSONObject(index);
+                File source = camera.mediaFile(entry.getString("sourceName"));
+                if (source == null || source.length() <= 0) {
+                    throw new IllegalStateException("A requested capture file is missing: " + entry.optString("archiveName"));
+                }
+                addFile(output, archiveNames, safeArchiveName(entry.getString("archiveName")), source);
+            }
+        }
+    }
+
     void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode != CREATE_DOCUMENT_REQUEST) return;
         PendingExport export = pending;
         pending = null;
         if (export == null) return;
         if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
-            if (export.deleteAfter) export.file.delete();
+            export.cleanup();
             return;
         }
         Uri destination = data.getData();
+        if (export.archive != null && export.archive.getAuthority().equals(destination.getAuthority())
+                && DocumentsContract.isDocumentUri(activity, destination)
+                && DocumentsContract.getDocumentId(export.archive).equals(DocumentsContract.getDocumentId(destination))) {
+            mainHandler.post(() -> Toast.makeText(activity, "The recording is already saved in this folder.", Toast.LENGTH_LONG).show());
+            return;
+        }
         executor.execute(() -> {
-            try (InputStream input = new BufferedInputStream(new FileInputStream(export.file));
+            try (InputStream input = new BufferedInputStream(export.open(activity));
                  OutputStream output = new BufferedOutputStream(activity.getContentResolver().openOutputStream(destination, "w"))) {
                 if (output == null) throw new IllegalStateException("The selected destination is unavailable.");
                 copy(input, output);
@@ -114,7 +179,7 @@ final class NativeExportManager {
             } catch (Exception error) {
                 showError("Could not save " + export.filename, error);
             } finally {
-                if (export.deleteAfter) export.file.delete();
+                export.cleanup();
             }
         });
     }
@@ -122,28 +187,31 @@ final class NativeExportManager {
     void destroy() {
         PendingExport export = pending;
         pending = null;
-        if (export != null && export.deleteAfter) export.file.delete();
+        if (export != null) export.cleanup();
         executor.shutdownNow();
     }
 
     private void requestDestination(File file, String filename, String mimeType, boolean deleteAfter) {
+        requestDestination(new PendingExport(file, null, safeFilename(filename), deleteAfter), mimeType);
+    }
+
+    private void requestDestination(PendingExport export, String mimeType) {
         mainHandler.post(() -> {
             if (pending != null) {
-                if (deleteAfter) file.delete();
+                export.cleanup();
                 Toast.makeText(activity, "Finish the current save first.", Toast.LENGTH_LONG).show();
                 return;
             }
-            String safeFilename = safeFilename(filename);
-            pending = new PendingExport(file, safeFilename, deleteAfter);
+            pending = export;
             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType(mimeType == null || mimeType.isEmpty() ? "application/octet-stream" : mimeType)
-                    .putExtra(Intent.EXTRA_TITLE, safeFilename);
+                    .putExtra(Intent.EXTRA_TITLE, export.filename);
             try {
                 activity.startActivityForResult(intent, CREATE_DOCUMENT_REQUEST);
             } catch (Exception error) {
                 pending = null;
-                if (deleteAfter) file.delete();
+                export.cleanup();
                 showError("Android could not open the Save dialog", error);
             }
         });
@@ -191,13 +259,25 @@ final class NativeExportManager {
 
     private static final class PendingExport {
         final File file;
+        final Uri archive;
         final String filename;
         final boolean deleteAfter;
 
-        PendingExport(File file, String filename, boolean deleteAfter) {
+        PendingExport(File file, Uri archive, String filename, boolean deleteAfter) {
             this.file = file;
+            this.archive = archive;
             this.filename = filename;
             this.deleteAfter = deleteAfter;
+        }
+
+        InputStream open(Activity activity) throws Exception {
+            InputStream input = file != null ? new FileInputStream(file) : activity.getContentResolver().openInputStream(archive);
+            if (input == null) throw new IllegalStateException("The recording archive is unavailable.");
+            return input;
+        }
+
+        void cleanup() {
+            if (deleteAfter) file.delete();
         }
     }
 }

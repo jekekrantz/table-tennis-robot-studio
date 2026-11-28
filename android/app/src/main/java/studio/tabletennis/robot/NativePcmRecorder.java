@@ -2,13 +2,17 @@ package studio.tabletennis.robot;
 
 import android.annotation.SuppressLint;
 import android.media.AudioFormat;
+import android.media.AudioDeviceInfo;
 import android.media.AudioRecord;
+import android.media.AudioRecordingConfiguration;
 import android.media.AudioTimestamp;
 import android.media.MediaRecorder;
+import android.media.audiofx.AudioEffect;
 import android.os.Build;
 import android.os.SystemClock;
 
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -32,7 +36,7 @@ final class NativePcmRecorder {
     private volatile String threadError = "";
     private File wavFile;
     private File metadataFile;
-    private long pcmBytes;
+    private volatile long pcmBytes;
     private long startElapsedRealtimeNs;
     private long startEpochMs;
     private long stopElapsedRealtimeNs;
@@ -44,6 +48,11 @@ final class NativePcmRecorder {
     private Long lastFrameTimeNs;
     private String audioTimestampTimebase = "unknown";
     private final List<LevelWindow> levelWindows = new ArrayList<>();
+    private final JSONArray configurationChanges = new JSONArray();
+    private final JSONArray timestampAnchors = new JSONArray();
+    private String previousConfiguration = "";
+    private long lastConfigurationCheckNs;
+    private long lastSavedAnchorNs;
     private long levelWindowStartFrame;
     private int levelWindowSamples;
     private double levelSquareSum;
@@ -121,23 +130,30 @@ final class NativePcmRecorder {
         startElapsedRealtimeNs = SystemClock.elapsedRealtimeNanos();
         startEpochMs = System.currentTimeMillis();
         captureTimestamp(true);
+        captureConfiguration();
         running = true;
         thread = new Thread(this::recordLoop, "RobotStudioPcmAudio");
         thread.start();
     }
 
-    JSONObject stop() {
+    void requestStop() {
+        if (!running) return;
         running = false;
         AudioRecord active = recorder;
         if (active != null) {
             captureTimestamp(false);
             try { active.stop(); } catch (Exception ignored) {}
         }
+        stopElapsedRealtimeNs = SystemClock.elapsedRealtimeNanos();
+    }
+
+    JSONObject stop() {
+        requestStop();
+        AudioRecord active = recorder;
         Thread activeThread = thread;
         if (activeThread != null) {
             try { activeThread.join(2500); } catch (InterruptedException error) { Thread.currentThread().interrupt(); }
         }
-        stopElapsedRealtimeNs = SystemClock.elapsedRealtimeNanos();
         captureTimestamp(false);
         if (active != null) {
             try { active.release(); } catch (Exception ignored) {}
@@ -158,6 +174,14 @@ final class NativePcmRecorder {
 
     boolean isRunning() {
         return running;
+    }
+
+    JSONObject health() {
+        JSONObject result = new JSONObject();
+        put(result, "running", running);
+        put(result, "sampleFrames", pcmBytes / BYTES_PER_SAMPLE);
+        put(result, "error", threadError.isEmpty() ? null : threadError);
+        return result;
     }
 
     JSONObject liveStateJson() {
@@ -190,6 +214,7 @@ final class NativePcmRecorder {
                     accumulateLevels(buffer, read);
                     pcmBytes += read;
                     captureTimestamp(false);
+                    if (running && SystemClock.elapsedRealtimeNanos() - lastConfigurationCheckNs >= 250_000_000L) captureConfiguration();
                 } else if (read < 0 && running) {
                     threadError = "AudioRecord read failed with code " + read;
                     break;
@@ -216,7 +241,52 @@ final class NativePcmRecorder {
             }
             lastFramePosition = timestamp.framePosition;
             lastFrameTimeNs = timestamp.nanoTime;
+            synchronized (timestampAnchors) {
+                if (timestampAnchors.length() == 0 || timestamp.nanoTime - lastSavedAnchorNs >= 1_000_000_000L) {
+                    timestampAnchors.put(new JSONArray().put(timestamp.framePosition).put(timestamp.nanoTime));
+                    lastSavedAnchorNs = timestamp.nanoTime;
+                }
+            }
         } catch (Exception ignored) {}
+    }
+
+    private void captureConfiguration() {
+        lastConfigurationCheckNs = SystemClock.elapsedRealtimeNanos();
+        JSONObject configuration = new JSONObject();
+        try {
+            AudioDeviceInfo device = recorder.getRoutedDevice();
+            if (device != null) {
+                put(configuration, "deviceId", device.getId());
+                put(configuration, "deviceType", device.getType());
+                put(configuration, "deviceName", String.valueOf(device.getProductName()));
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                AudioRecordingConfiguration active = recorder.getActiveRecordingConfiguration();
+                if (active != null) {
+                    put(configuration, "silenced", active.isClientSilenced());
+                    put(configuration, "source", sourceName(active.getAudioSource()));
+                    put(configuration, "deviceSampleRateHz", active.getFormat().getSampleRate());
+                    put(configuration, "deviceChannels", active.getFormat().getChannelCount());
+                    put(configuration, "deviceEncoding", active.getFormat().getEncoding());
+                    put(configuration, "effects", audioEffectNames(active.getEffects()));
+                    put(configuration, "clientEffects", audioEffectNames(active.getClientEffects()));
+                }
+            }
+        } catch (RuntimeException error) {
+            put(configuration, "inspectionError", error.getClass().getSimpleName());
+        }
+        String signature = configuration.toString();
+        if (signature.equals(previousConfiguration)) return;
+        previousConfiguration = signature;
+        put(configuration, "elapsedRealtimeNs", lastConfigurationCheckNs);
+        put(configuration, "sampleFramesWritten", pcmBytes / BYTES_PER_SAMPLE);
+        configurationChanges.put(configuration);
+    }
+
+    private static JSONArray audioEffectNames(List<AudioEffect.Descriptor> effects) {
+        JSONArray names = new JSONArray();
+        for (AudioEffect.Descriptor effect : effects) names.put(effect.name);
+        return names;
     }
 
     private void accumulateLevels(byte[] bytes, int length) {
@@ -285,6 +355,9 @@ final class NativePcmRecorder {
         put(result, "lastAudioFramePosition", lastFramePosition);
         put(result, "lastAudioFrameMonotonicNs", lastFrameTimeNs);
         put(result, "audioTimestampTimebase", audioTimestampTimebase);
+        put(result, "timestampAnchorLayout", new JSONArray(Arrays.asList("framePosition", "timeNs")));
+        put(result, "timestampAnchors", timestampAnchors);
+        put(result, "configurationChanges", configurationChanges);
         put(result, "firstAudioFrameElapsedRealtimeNs", "boottime".equals(audioTimestampTimebase) ? firstFrameTimeNs : null);
         put(result, "lastAudioFrameElapsedRealtimeNs", "boottime".equals(audioTimestampTimebase) ? lastFrameTimeNs : null);
         put(result, "wavSourceName", wavFile == null ? null : wavFile.getName());

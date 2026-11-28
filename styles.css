@@ -2279,6 +2279,23 @@ body:not(.ball-details) #inspectorAiMount { display:none; }
 .drill-details-frame textarea { width:100%; border:1px solid #3b4658; border-radius:8px; background:var(--panel-3); padding:9px; resize:vertical; outline:none; }
 .details-fieldset { margin:14px 0; padding:12px; border:1px solid var(--border); border-radius:10px; }
 .details-fieldset legend { padding:0 5px; color:#cbd4df; font-size:.78rem; font-weight:750; }
+.drill-recording-panel h3 { margin:0 0 10px; font-size:1rem; }
+.drill-recording-panel .helper { margin:8px 0 0; }
+.drill-recording-actions { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:8px; }
+.drill-recording-fields { display:grid; grid-template-columns:1fr 1fr; gap:4px 8px; min-width:0; border:0; margin:0; padding:0; align-items:end; }
+.drill-recording-fields > label:not(.field) { display:flex; align-items:center; min-height:38px; gap:7px; font-size:.84rem; }
+.drill-recording-fields input[type=checkbox] { width:17px; height:17px; flex:none; margin:0; accent-color:#78b8ff; }
+.drill-recording-fields:disabled { opacity:.64; }
+.drill-recording-actions button:disabled { opacity:.55; }
+.drill-recording-profile { margin:0; }
+.drill-recording-photo { grid-column:1 / -1; }
+.drill-recording-profile select { width:100%; }
+.drill-recording-actions button,.drill-recording-fields button,.drill-recording-panel > button { min-height:38px; }
+.drill-recording-panel > button { margin-top:8px; }
+.drill-camera-preview-stage { aspect-ratio:16/9; width:100%; background:#0b111a; border-radius:8px; overflow:hidden; }
+.app-dialog.recording-storage-dialog { width:min(420px,calc(100vw - 24px)) !important; height:fit-content; max-height:calc(100dvh - 24px) !important; margin:auto; border:1px solid var(--border); border-radius:14px; }
+.recording-storage-dialog .helper { margin:8px 0 14px; }
+.recording-storage-dialog button:disabled { opacity:.55; }
 
 /* Developer shot-analysis capture */
 .developer-page-grid { display:grid; gap:12px; }
@@ -2319,9 +2336,26 @@ body:not(.ball-details) #inspectorAiMount { display:none; }
 .shot-analysis-calibration summary { cursor:pointer; color:#d9c8f3; font-weight:800; font-size:.82rem; }
 .shot-analysis-calibration > p { color:var(--muted); font-size:.72rem; line-height:1.45; }
 .shot-analysis-landmark-prompt { padding:9px 10px; border-radius:8px; background:#1d1930; color:#e2d7f5!important; }
+.shot-calibration-progress { display:grid; gap:7px; margin:9px 0; padding:10px; border:1px solid #4a3f67; border-radius:9px; background:#151226; }
+.shot-calibration-progress[hidden],.shot-calibration-result[hidden] { display:none; }
+.shot-calibration-progress > div { display:flex; justify-content:space-between; gap:10px; color:#e5daf7; font-size:.72rem; }
+.shot-calibration-progress progress { width:100%; height:8px; accent-color:#a98ae0; }
+.shot-calibration-progress small { color:#a99cbd; font-size:.65rem; line-height:1.35; }
+.shot-calibration-result { display:flex; flex-wrap:wrap; gap:6px; margin:9px 0; }
+.shot-calibration-result span { padding:5px 7px; border:1px solid #39475b; border-radius:7px; background:#0c131c; color:#cfdbea; font-size:.65rem; font-variant-numeric:tabular-nums; }
+.shot-calibration-result span:first-child { border-color:#51745f; color:#bce3c8; }
+.shot-calibration-overlay-toggle { display:flex; align-items:flex-start; gap:8px; margin-top:9px; padding:9px 10px; border:1px solid #303949; border-radius:9px; background:#0b1017; cursor:pointer; }
+.shot-calibration-overlay-toggle input { margin-top:3px; }
+.shot-calibration-overlay-toggle strong,.shot-calibration-overlay-toggle small { display:block; }
+.shot-calibration-overlay-toggle strong { color:#dbe6ef; font-size:.72rem; }
+.shot-calibration-overlay-toggle small { margin-top:2px; color:var(--muted); font-size:.63rem; line-height:1.35; }
 .shot-analysis-dataset { display:grid; gap:10px; }
 .shot-analysis-dataset h3,.shot-analysis-dataset p { margin:0; }
 .shot-analysis-dataset > p { color:var(--muted); font-size:.72rem; line-height:1.45; }
+.shot-single-capture { display:grid; gap:8px; }
+.shot-single-capture > p { color:var(--muted); font-size:.72rem; line-height:1.45; }
+.shot-single-capture > .wide { width:100%; min-height:46px; }
+.shot-dataset-divider { height:1px; background:var(--border); margin:2px 0; }
 .shot-dataset-fields { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
 .shot-dataset-fields .input-suffix { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px; }
 .shot-dataset-fields .input-suffix input { width:100%; min-width:0; }

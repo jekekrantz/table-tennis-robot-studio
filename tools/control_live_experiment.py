@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
+import shlex
 import subprocess
 import time
 import urllib.request
 from pathlib import Path
+from zipfile import BadZipFile, ZipFile
 
 
 
@@ -153,6 +156,63 @@ class Controller:
             outputs.append(output)
         return outputs
 
+    def pull_drill_recording(self, session_id: str, destination: Path) -> list[Path]:
+        listing = self.evaluate(
+            f"JSON.parse(NativeApp.getDrillRecordingFiles({json.dumps(session_id)}))"
+        )
+        if listing.get("error"):
+            raise RuntimeError(listing["error"])
+        archive = listing.get("archiveUri")
+        if archive:
+            files = [(session_id + ".zip", None)]
+        else:
+            files = [(Path(path).name, ["cat", path]) for path in listing.get("files", [])]
+        if not files:
+            raise RuntimeError(f"No recording files found for {session_id}. Check that its storage is mounted.")
+        destination.mkdir(parents=True, exist_ok=True)
+        outputs = []
+        for name, command in files:
+            output = destination / name
+            partial = output.with_name(output.name + ".part")
+            try:
+                with partial.open("wb") as handle:
+                    if command is None:
+                        self.stream_drill_archive(session_id, handle)
+                    else:
+                        subprocess.run(
+                            [self.adb, "-s", self.serial, "exec-out", "run-as", PACKAGE, *map(shlex.quote, command)],
+                            check=True, stdout=handle,
+                        )
+                if not partial.stat().st_size:
+                    raise RuntimeError(f"The recording file {name} could not be read.")
+                if archive:
+                    try:
+                        with ZipFile(partial) as bundle:
+                            if "manifest.json" not in bundle.namelist():
+                                raise RuntimeError(f"The recording archive {name} has no manifest.")
+                    except BadZipFile as error:
+                        raise RuntimeError(f"The recording archive {name} could not be read as a ZIP.") from error
+                partial.replace(output)
+                outputs.append(output)
+            finally:
+                partial.unlink(missing_ok=True)
+        return outputs
+
+    def stream_drill_archive(self, session_id: str, output) -> None:
+        opened = self.evaluate(f"JSON.parse(NativeApp.openDrillArchiveDownload({json.dumps(session_id)}))")
+        if not opened.get("ok"):
+            raise RuntimeError(opened.get("error") or "Could not open the recording archive.")
+        try:
+            while True:
+                result = self.evaluate("JSON.parse(NativeApp.readDrillArchiveDownload())")
+                if result.get("error"):
+                    raise RuntimeError(result["error"])
+                if result.get("done"):
+                    break
+                output.write(base64.b64decode(result["chunk"], validate=True))
+        finally:
+            self.evaluate("NativeApp.closeDrillArchiveDownload()")
+
 
 def candidate_epoch_ms(audio: dict, candidate: dict) -> float | None:
     elapsed = candidate.get("timeElapsedRealtimeNs")
@@ -222,7 +282,8 @@ def run_until_empty(controller: Controller, args: argparse.Namespace) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("status", "connect", "run", "stop", "download"))
+    parser.add_argument("action", choices=("status", "connect", "run", "stop", "download",
+                                           "drill-start", "drill-status", "drill-stop", "drill-download"))
     parser.add_argument("--adb", default=ADB_DEFAULT)
     parser.add_argument("--serial", default="", help="ADB serial; omitted means auto-discover wireless debugging")
     parser.add_argument("--apk", type=Path, default=APK_DEFAULT)
@@ -230,6 +291,13 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path("artifacts/live-ball-experiments/2026-11-15-main4k-extended"))
     parser.add_argument("--session-id", default="")
     parser.add_argument("--profile", choices=("fast-heavy", "balanced"), default="fast-heavy")
+    parser.add_argument("--video-profile", choices=("720p240", "4k30"), default="720p240")
+    parser.add_argument("--streams", nargs="+", choices=("video", "audio", "shots", "imu", "photo"),
+                        default=("video", "audio", "shots", "imu", "photo"))
+    parser.add_argument("--drill-id", help="Select a drill by ID before starting")
+    parser.add_argument("--drill-source", choices=("builtin", "user"), default="builtin")
+    parser.add_argument("--finite-sets", type=int, help="Stop automatically after this many drill loops")
+    parser.add_argument("--capture-test-ms", type=int, help="Record for this long without connecting to Nova")
     parser.add_argument("--repetitions", type=int, default=20)
     parser.add_argument("--interval", type=float, default=1.25)
     parser.add_argument("--exposure-us", type=int, default=1000)
@@ -253,6 +321,30 @@ def main() -> None:
         print(json.dumps(controller.evaluate("TableTennisRobotStudio.automation.connectRobot()"), indent=2))
     elif args.action == "stop":
         print(json.dumps(controller.evaluate("TableTennisRobotStudio.automation.stopDataset('host-stop')"), indent=2))
+    elif args.action == "drill-start":
+        options = {
+            "profile": args.video_profile,
+            "streams": dict.fromkeys(args.streams, True),
+            "drillId": args.drill_id,
+            "drillSource": args.drill_source,
+            "finiteSets": args.finite_sets,
+            "captureOnly": args.capture_test_ms is not None,
+            "durationMs": args.capture_test_ms,
+        }
+        status = controller.evaluate(f"TableTennisRobotStudio.automation.startDrillRecording({json.dumps(options)})")
+        print(json.dumps(status, indent=2))
+    elif args.action in ("drill-status", "drill-stop"):
+        method = "drillRecordingStatus" if args.action == "drill-status" else "stopDrillRecording"
+        print(json.dumps(controller.evaluate(f"TableTennisRobotStudio.automation.{method}()"), indent=2))
+    elif args.action == "drill-download":
+        status = controller.evaluate("TableTennisRobotStudio.automation.drillRecordingStatus()")
+        session_id = args.session_id or (status.get("last") or {}).get("id")
+        if not session_id:
+            raise SystemExit("No finalized drill recording is available. Wait for it to finish or pass --session-id.")
+        if status.get("active") and status.get("id") == session_id:
+            raise SystemExit("Wait for the active recording to finish before downloading.")
+        files = controller.pull_drill_recording(session_id, args.output)
+        print(json.dumps({"sessionId": session_id, "files": [str(path) for path in files]}, indent=2))
     elif args.action == "download":
         session_id = args.session_id or controller.status().get("sessionId")
         if not session_id:

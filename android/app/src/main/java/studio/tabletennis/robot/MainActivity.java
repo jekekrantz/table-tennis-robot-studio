@@ -59,6 +59,7 @@ public final class MainActivity extends Activity {
     private NativeCaptureMetadataManager nativeCaptureMetadata;
     private NativeCameraManager nativeCamera;
     private NativeExportManager nativeExport;
+    private NativeDrillStorage drillStorage;
     private PermissionRequest pendingWebPermission;
     private String[] pendingWebResources;
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
@@ -127,9 +128,10 @@ public final class MainActivity extends Activity {
 
         nativeBluetooth = new NativeBluetoothManager(this, webView);
         nativeCaptureMetadata = new NativeCaptureMetadataManager(this);
-        nativeCamera = new NativeCameraManager(this, nativeCameraPreview, webView);
-        nativeExport = new NativeExportManager(this, nativeCamera);
-        webView.addJavascriptInterface(new NativeAppBridge(this, nativeBluetooth, nativeCaptureMetadata, nativeCamera, nativeExport, webView), "NativeApp");
+        drillStorage = new NativeDrillStorage(this, webView);
+        nativeCamera = new NativeCameraManager(this, nativeCameraPreview, webView, drillStorage);
+        nativeExport = new NativeExportManager(this, nativeCamera, drillStorage);
+        webView.addJavascriptInterface(new NativeAppBridge(this, nativeBluetooth, nativeCaptureMetadata, nativeCamera, nativeExport, drillStorage, webView), "NativeApp");
         webView.setWebViewClient(new LocalOnlyWebViewClient(assetLoader));
         webView.setWebChromeClient(new LocalWebChromeClient());
         webView.loadUrl(START_URL);
@@ -157,6 +159,7 @@ public final class MainActivity extends Activity {
         if (nativeCaptureMetadata != null) nativeCaptureMetadata.destroy();
         if (nativeCamera != null) nativeCamera.destroy();
         if (nativeExport != null) nativeExport.destroy();
+        if (drillStorage != null) drillStorage.closeArchiveDownload();
         if (webView != null) {
             webView.removeJavascriptInterface("NativeApp");
             webView.destroy();
@@ -169,6 +172,7 @@ public final class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (nativeExport != null) nativeExport.onActivityResult(requestCode, resultCode, data);
+        if (drillStorage != null) drillStorage.onActivityResult(requestCode, resultCode, data);
     }
 
     private void checkForAppUpdate() {

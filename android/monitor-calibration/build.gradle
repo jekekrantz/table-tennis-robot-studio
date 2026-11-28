@@ -1,0 +1,35 @@
+plugins {
+    id "com.android.application"
+}
+
+def cameraSources = layout.buildDirectory.dir("generated/shared-camera")
+
+def syncCameraSources = tasks.register("syncCameraSources", Sync) {
+    from("../app/src/main/java") {
+        include "**/NativeCameraManager.java", "**/NativeCameraPreview.java", "**/NativeDrillStorage.java",
+                "**/NativeCameraOverlayView.java", "**/NativeCaptureMetadataManager.java",
+                "**/NativePcmRecorder.java", "**/StillCapturePairer.java"
+    }
+    into(cameraSources)
+}
+
+android {
+    namespace "studio.tabletennis.robot"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "studio.monitorcalibration"
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName "1.0"
+    }
+
+    sourceSets.main.java.srcDir(cameraSources.get().asFile)
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.named("preBuild").configure { dependsOn(syncCameraSources) }

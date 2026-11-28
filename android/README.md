@@ -60,6 +60,23 @@ JSON.parse(NativeApp.getInfo())
 ```
 
 `camera2Capture` reports the native Camera2 recorder and metadata inventory.
+Shot-analysis frame rows also record the active physical lens, zoom, rotate/crop,
+distortion correction and stabilization states. Video and optical stabilization
+are disabled for repeatable camera-to-table calibration, and capture metadata
+records the Android pose-reference convention when the platform exposes it.
+The native camera negotiates a matched-aspect full-resolution JPEG output (up to
+20 MP), falling back to the preview copy when a device cannot combine that stream
+with preview. Calibration temporarily locks converged focus, exposure and white
+balance; ordinary shot recording restores continuous focus and requests the
+highest supported rate up to 60 fps. Every applied camera profile carries a
+geometry signature so web calibration is cleared if the physical lens or crop
+changes.
+Tracking capture stores video-only H.264 and a separate 48 kHz mono PCM WAV so
+impact timing is not blurred by AAC framing. The WAV sidecar includes monotonic
+AudioRecord anchors, a 10 ms level envelope and preliminary acoustic-impact
+candidates. A 720p-or-smaller YUV stream records semi-dense luminance and
+highlight-clipping diagnostics during each recording; devices that cannot
+configure the extra stream retry video capture without it.
 Generated logs and media use Android's system document saver; complete datasets
 are exported as a single ZIP. Camera recordings remain in private app storage
 until the developer-artifact cleanup action removes them, so exporting does not

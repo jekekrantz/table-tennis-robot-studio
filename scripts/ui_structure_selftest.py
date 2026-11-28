@@ -334,7 +334,7 @@ for token in ('LIVE_TUNING_STORAGE_KEY', 'saveLiveTuningPreference', 'loadLiveTu
 for token in ('function trajectoryPlanWarning', 'function trajectoryLandingOutcome',
               'modeled to hit the net', 'modeled to land before crossing the net',
               'Predicted long', 'Predicted off the side',
-              'The nominal adjusted shot will be sent instead', 'const trajectoryWarning',
+              'const trajectoryWarning',
               'trajectoryWarnings', 'Play despite trajectory warning?', 'Play anyway',
               'This is a model warning, not an invalid Nova command'):
     if token not in app:
@@ -476,7 +476,7 @@ if 'viewport-fit=cover' not in html or 'env(safe-area-inset-top)' not in css:
     raise SystemExit("The app shell must reserve browser/installed-app display safe areas")
 for fixture in ("library", "run", "run-ball", "editor-graph", "add-node", "add-random", "add-repeat",
                 "add-subdrill", "shot-intuitive", "shot-manual", "serve-intuitive",
-                "pose-calibration", "robot", "calibration"):
+                "pose-calibration", "robot", "calibration", "shot-calibration"):
     if fixture not in app or fixture not in visual_harness or fixture not in visual_script:
         raise SystemExit(f"Mobile visual fixture is not registered everywhere: {fixture}")
     artifact = root / "artifacts" / "visual-fixtures" / f"{fixture}-390x844.png"
@@ -494,8 +494,11 @@ for token in ('id="developerMenuBtn"', 'id="developerScreen"', 'id="developerMod
               'id="shotAnalysisSwitchCameraBtn"', 'id="shotCameraDistanceInput"',
               'id="shotCameraHeightInput"', 'id="shotCameraPitchInput"',
               'id="shotAnalysisCameraSide"',
+              'id="shotAnalysisAutoCalibrateBtn"', 'id="shotCalibrationProgress"',
+              'id="shotCalibrationResult"', 'id="shotAnalysisShowProjectionInput"',
               'id="shotDatasetStartBtn"', 'id="shotDatasetRepetitions"', 'id="shotDatasetInterval"',
               'id="shotDatasetDownloadBtn"',
+              'id="shotSingleCaptureBtn"', 'id="shotSinglePreset"', 'id="shotTrackingExposure"',
               'id="developerRetainLogsInput"', 'id="developerRetainVideoInput"', 'id="developerRetainImagesInput"'):
     if token not in html:
         raise SystemExit(f"Missing developer shot-analysis UI: {token}")
@@ -506,10 +509,12 @@ for token in ('DEVELOPER_SETTINGS_STORAGE_KEY', 'function renderDeveloperSetting
               'async function switchShotAnalysisCamera()', 'async function openShotAnalysis({ focusDataset = false } = {})',
               'function persistShotAnalysisSession(', 'function buildDatasetProtocolDrill(',
               'function cleanupTransientDatasetDrill()', 'function startShotDatasetCapture()', 'balancedDatasetSchedule',
+              'async function autoCalibrateShotAnalysis()', 'CameraPrototypeRefinement.refine',
+              'function fittedCalibrationLandmarks(',
               'robot.addEventListener("ball", noteRobotShot)'):
     if token not in app:
         raise SystemExit(f"Missing developer shot-analysis runtime integration: {token}")
-for token in ('recordedFrameRecords', 'recorded frame records', 'stills'):
+for token in ('recordedFrameRecords', 'camera records', 'image diagnostics', 'stills'):
     if token not in app:
         raise SystemExit(f"Capture-session counters must describe stored evidence: {token}")
 for token in ('developerSettings.retainLogs = true;', 'developerSettings.retainVideo = true;',
@@ -518,7 +523,8 @@ for token in ('developerSettings.retainLogs = true;', 'developerSettings.retainV
         raise SystemExit(f"Development mode must enable all debugging capture options: {token}")
 for token in ('.global-developer-button', '.developer-page-grid', '.shot-analysis-dialog',
               '.shot-analysis-camera-stage', '.shot-camera-position-controls',
-              '.shot-analysis-dataset', '.developer-settings-card'):
+              '.shot-analysis-dataset', '.developer-settings-card', '.shot-calibration-progress',
+              '.shot-calibration-result', '.shot-calibration-overlay-toggle'):
     if token not in css:
         raise SystemExit(f"Missing developer shot-analysis responsive styling: {token}")
 android_main = (root / 'android' / 'app' / 'src' / 'main' / 'java' / 'studio' / 'tabletennis' / 'robot' / 'MainActivity.java').read_text()
@@ -526,6 +532,7 @@ android_bridge = (root / 'android' / 'app' / 'src' / 'main' / 'java' / 'studio' 
 android_ble = (root / 'android' / 'app' / 'src' / 'main' / 'java' / 'studio' / 'tabletennis' / 'robot' / 'NativeBluetoothManager.java').read_text()
 android_capture = (root / 'android' / 'app' / 'src' / 'main' / 'java' / 'studio' / 'tabletennis' / 'robot' / 'NativeCaptureMetadataManager.java').read_text()
 android_camera = (root / 'android' / 'app' / 'src' / 'main' / 'java' / 'studio' / 'tabletennis' / 'robot' / 'NativeCameraManager.java').read_text()
+android_pcm = (root / 'android' / 'app' / 'src' / 'main' / 'java' / 'studio' / 'tabletennis' / 'robot' / 'NativePcmRecorder.java').read_text()
 android_camera_preview = (root / 'android' / 'app' / 'src' / 'main' / 'java' / 'studio' / 'tabletennis' / 'robot' / 'NativeCameraPreview.java').read_text()
 android_camera_overlay = (root / 'android' / 'app' / 'src' / 'main' / 'java' / 'studio' / 'tabletennis' / 'robot' / 'NativeCameraOverlayView.java').read_text()
 android_export = (root / 'android' / 'app' / 'src' / 'main' / 'java' / 'studio' / 'tabletennis' / 'robot' / 'NativeExportManager.java').read_text()
@@ -552,7 +559,7 @@ for token in ('getCameraMetadata', 'getSensorCatalog', 'startMotionCapture', 'dr
     if token not in android_bridge:
         raise SystemExit(f"Android capture metadata bridge missing: {token}")
 for token in ('startNativeCamera', 'stopNativeCamera', 'startNativeRecording', 'stopNativeRecording',
-              'captureNativeStill', 'drainNativeFrameMetadata', 'getNativeCameraState', 'setNativeCameraViewport',
+              'captureNativeStill', 'setNativeCalibrationProfile', 'setNativeTrackingProfile', 'configureNativeCameraSweep', 'drainNativeFrameMetadata', 'getNativeCameraState', 'setNativeCameraViewport',
               'setNativeCameraOverlay', 'exportTextFile', 'exportNativeMedia', 'exportDatasetZip',
               'getNativeCaptureStorage', 'clearNativeCaptureMedia', 'deleteNativeCaptureMedia', 'FLAG_KEEP_SCREEN_ON'):
     if token not in android_bridge:
@@ -563,6 +570,12 @@ for token in ('Intent.ACTION_CREATE_DOCUMENT', 'ZipOutputStream', 'Deflater.NO_C
         raise SystemExit(f"Android native artifact export missing: {token}")
 for token in ('CameraDevice.TEMPLATE_RECORD', 'MediaRecorder.VideoSource.SURFACE', 'SENSOR_EXPOSURE_TIME',
               'SENSOR_SENSITIVITY', 'SENSOR_ROLLING_SHUTTER_SKEW', 'COLOR_CORRECTION_GAINS',
+              'CONTROL_VIDEO_STABILIZATION_MODE_OFF', 'LENS_OPTICAL_STABILIZATION_MODE_OFF',
+              'ImageReader.newInstance', 'TEMPLATE_STILL_CAPTURE', 'camera2-full-resolution-jpeg',
+              'CONTROL_AE_LOCK', 'CONTROL_AWB_LOCK', 'SCALER_ROTATE_AND_CROP_NONE',
+              'DISTORTION_CORRECTION_MODE_FAST', 'configurationSignature',
+              'videoStabilizationMode', 'opticalStabilizationMode', 'distortionCorrectionMode',
+              'rotateAndCrop', 'zoomRatio', 'activePhysicalCameraId',
               'SurfaceHolder.Callback', 'PixelCopy.request', 'pendingPreviewRequestId',
               'void onHostPause()', 'camera-suspended', 'cameraRequested = false',
               'captureAudio = captureAudioRequested && hasMicrophonePermission()',
@@ -570,6 +583,9 @@ for token in ('CameraDevice.TEMPLATE_RECORD', 'MediaRecorder.VideoSource.SURFACE
               'ConcurrentHashMap', 'captureStorageJson()', 'clearStoredMedia()'):
     if token not in android_camera:
         raise SystemExit(f"Android native Camera2 capture missing: {token}")
+for token in ('AudioRecord', 'ENCODING_PCM_16BIT', 'TIMEBASE_MONOTONIC', 'patchWaveHeader', 'startElapsedRealtimeNs'):
+    if token not in android_pcm:
+        raise SystemExit(f"Android raw PCM capture missing: {token}")
 if android_main.index('appRoot.addView(webView') > android_main.index('appRoot.addView(nativeCameraPreview'):
     raise SystemExit("Native camera preview must be layered above the Android WebView")
 for token in ('class NativeCameraPreview', 'surfaceView.setZOrderMediaOverlay(true)', 'setClickable(false)',
@@ -590,6 +606,7 @@ for token in ('function setNativeCameraUiActive(active)',
               'shotAnalysisCameraStartPromise', 'shotAnalysisRecordingTransitionPromise',
               'getNativeCaptureStorage', 'expectedCaptureBytes', 'shotAnalysisVideoAvailable()',
               'discardUnretainedNativeMedia()',
+              'runCameraSweepCase:automationRunCameraSweepCase',
               'shotDatasetRequestedFinishReason = "user-stop"',
               'reason === "playback-finished" && shotDatasetDelivered >= manifest.sampleCount',
               'DeveloperShotAnalysis.cameraHorizontalFovDeg',
@@ -602,7 +619,7 @@ for token in ('preview.showAt(pixelLeft, pixelTop, pixelWidth, pixelHeight, resi
     if token not in android_camera:
         raise SystemExit(f"Android camera viewport synchronization missing: {token}")
 for token in ('LENS_INTRINSIC_CALIBRATION', 'SENSOR_INFO_EXPOSURE_TIME_RANGE', 'Sensor.TYPE_ACCELEROMETER',
-              'Sensor.TYPE_GYROSCOPE', 'Sensor.TYPE_ROTATION_VECTOR', 'event.timestamp'):
+              'Sensor.TYPE_GYROSCOPE', 'Sensor.TYPE_ROTATION_VECTOR', 'event.timestamp', 'poseReference'):
     if token not in android_capture:
         raise SystemExit(f"Android camera/sensor metadata capture missing: {token}")
 for token in ('BluetoothLeScanner', 'connectGatt', 'setCharacteristicNotification', 'writeCharacteristic', 'PERMISSION_REQUEST', 'if (devices.size() == 1)'):
@@ -611,13 +628,19 @@ for token in ('BluetoothLeScanner', 'connectGatt', 'setCharacteristicNotificatio
 for token in ('android.permission.BLUETOOTH_SCAN', 'android.permission.BLUETOOTH_CONNECT', 'android.hardware.bluetooth_le'):
     if token not in android_manifest:
         raise SystemExit(f"Android native BLE manifest declaration missing: {token}")
-for token in ('this.nativeSupported', 'connectNative()', 'onNativeBluetoothEvent(payload)', 'transport: this.nativeSupported ? "native-android" : "web-bluetooth"'):
+for token in ('this.nativeSupported', 'connectNative(headless)', 'onNativeBluetoothEvent(payload)', 'transport: this.nativeSupported ? "native-android" : "web-bluetooth"'):
     if token not in ble:
         raise SystemExit(f"JavaScript native BLE transport selection missing: {token}")
 for token in ('shotAnalysisProjectedTable', 'PROJECTED TABLE · NET + CENTRE LINE',
+              'FITTED TABLE · EDGES + NET STRING',
               'enterShotAnalysisLandscape', 'exitShotAnalysisLandscape'):
     if token not in app:
         raise SystemExit(f"Shot-analysis landscape projection flow missing: {token}")
+extrinsic = (root / 'camera-extrinsic-calibration.js').read_text()
+for token in ('function modelGeometry(', 'async function fitCalibration(', 'function motionStability(',
+              'async function refineCalibration(', 'netStringThicknessM', 'function trimmedMean(', 'colourModel'):
+    if token not in extrinsic:
+        raise SystemExit(f"Camera extrinsic auto-calibration engine missing: {token}")
 if 'navigateApp("library", { push: false })' not in app:
     raise SystemExit("App must start on the drill library")
 if 'function graphLayoutMap(' not in app or 'const GRAPH_CENTER_X = SURFACE_WIDTH / 2;' not in app:

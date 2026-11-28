@@ -21,9 +21,10 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUTPUT = ROOT / "artifacts" / "visual-fixtures"
 FIXTURES = (
-    "library", "run", "run-ball", "editor-graph", "add-node", "add-random", "add-repeat",
+    "library", "run", "run-ball", "drill-recording-off", "drill-recording-on", "drill-recording-locked", "recording-storage",
+    "editor-graph", "add-node", "add-random", "add-repeat",
     "add-subdrill", "shot-intuitive", "shot-manual", "serve-intuitive",
-    "pose-calibration", "robot", "calibration", "skill-add", "skill-add-proposal", "skill-custom", "skill-custom-overview", "skill-quality-report",
+    "pose-calibration", "robot", "calibration", "shot-calibration", "skill-add", "skill-add-proposal", "skill-custom", "skill-custom-overview", "skill-quality-report",
     "skill-forehand-loop", "skill-forehand-loop-1", "skill-forehand-loop-2",
     "skill-forehand-loop-3", "skill-forehand-loop-4",
     "skill-forehand-loop-practice-1",

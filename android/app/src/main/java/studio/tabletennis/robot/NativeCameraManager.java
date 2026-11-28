@@ -18,6 +18,8 @@ import android.hardware.camera2.params.RggbChannelVector;
 import android.hardware.camera2.params.ColorSpaceTransform;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.MediaRecorder;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
 import android.media.Image;
 import android.media.ImageReader;
 import android.os.Build;
@@ -38,6 +40,10 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.BufferedWriter;
+import java.io.BufferedReader;
+import java.io.FileReader;
+import java.io.FileWriter;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -59,6 +65,7 @@ final class NativeCameraManager {
     private final CameraManager cameraManager;
     private final Map<String, File> mediaFiles = new ConcurrentHashMap<>();
     private final File captureDirectory;
+    private final NativeDrillStorage drillStorage;
     private final List<JSONArray> frameMetadata = new ArrayList<>();
     private HandlerThread cameraThread;
     private Handler cameraHandler;
@@ -114,6 +121,11 @@ final class NativeCameraManager {
     private Integer sweepIso;
     private String activeRecordingRequestTag="";
     private int metadataSamplingStride=1;
+    private boolean sweepAllFrameResults;
+    private int recordingSequenceId = -1;
+    private String drainingRecordingRequestId = "";
+    private String pendingAudioRequestId = "";
+    private String pendingAudioCaptureId = "";
     private Float sweepFocusDistance;
     private Float lastFocusDistance;
     private Long lastExposureTimeNs;
@@ -130,11 +142,16 @@ final class NativeCameraManager {
     private int viewportHeight = -1;
 
     NativeCameraManager(Activity activity, NativeCameraPreview preview, WebView webView) {
+        this(activity, preview, webView, new NativeDrillStorage(activity, webView));
+    }
+
+    NativeCameraManager(Activity activity, NativeCameraPreview preview, WebView webView, NativeDrillStorage drillStorage) {
         this.activity = activity;
         this.preview = preview;
         this.previewView = preview.surfaceView();
         this.webView = webView;
         this.cameraManager = activity.getSystemService(CameraManager.class);
+        this.drillStorage = drillStorage;
         this.captureDirectory = new File(activity.getFilesDir(), "developer-captures");
         if (!captureDirectory.isDirectory()) captureDirectory.mkdirs();
         File[] existing = captureDirectory.listFiles(File::isFile);
@@ -161,6 +178,14 @@ final class NativeCameraManager {
     }
 
     void onPermissionResult(int[] grantResults) {
+        if (!pendingAudioRequestId.isEmpty()) {
+            String requestId = pendingAudioRequestId;
+            String captureId = pendingAudioCaptureId;
+            pendingAudioRequestId = "";
+            pendingAudioCaptureId = "";
+            postCamera(() -> startStandaloneAudioNow(requestId, captureId));
+            return;
+        }
         String requestId = pendingPermissionRequestId;
         pendingPermissionRequestId = "";
         if (!hasCameraPermission()) {
@@ -224,13 +249,15 @@ final class NativeCameraManager {
             recordingSize = highSpeedRecordingSize;
             previewSize = highSpeedRecordingSize;
         }
+        if (!sweepAllFrameResults) {
+            try {
+                analysisSize = chooseSize(map.getOutputSizes(ImageFormat.YUV_420_888), 1280, 720);
+                analysisReader = ImageReader.newInstance(analysisSize.getWidth(), analysisSize.getHeight(), ImageFormat.YUV_420_888, 3);
+                analysisReader.setOnImageAvailableListener(this::consumeAnalysisFrame, cameraHandler);
+            } catch (Exception ignored) { analysisSize = null; analysisReader = null; }
+        }
         try {
-            analysisSize = chooseSize(map.getOutputSizes(ImageFormat.YUV_420_888), 1280, 720);
-            analysisReader = ImageReader.newInstance(analysisSize.getWidth(), analysisSize.getHeight(), ImageFormat.YUV_420_888, 3);
-            analysisReader.setOnImageAvailableListener(this::consumeAnalysisFrame, cameraHandler);
-        } catch (Exception ignored) { analysisSize = null; analysisReader = null; }
-        try {
-            stillSize = chooseLargestSafeJpegSize(map.getOutputSizes(ImageFormat.JPEG), captureDirectory.getUsableSpace(), Runtime.getRuntime().maxMemory());
+            stillSize = chooseLargestSafeJpegSize(map.getOutputSizes(ImageFormat.JPEG), drillStorage.usableSpace(), Runtime.getRuntime().maxMemory());
             stillReader = ImageReader.newInstance(stillSize.getWidth(), stillSize.getHeight(), ImageFormat.JPEG, 2);
             stillReader.setOnImageAvailableListener(this::saveFullResolutionStill, cameraHandler);
         } catch (Exception ignored) { stillSize = null; stillReader = null; }
@@ -270,13 +297,11 @@ final class NativeCameraManager {
 
     private final CameraDevice.StateCallback deviceCallback = new CameraDevice.StateCallback() {
         @Override public void onOpened(CameraDevice device) { camera = device; createPreviewSession(startRequestId); }
-        @Override public void onDisconnected(CameraDevice device) { cameraRequested = false; emit(event("camera-disconnected", startRequestId)); closeCamera(true); }
+        @Override public void onDisconnected(CameraDevice device) { onCameraInterrupted("camera-disconnected"); }
         @Override public void onError(CameraDevice device, int code) {
             String requestId = startRequestId;
-            cameraRequested = false;
             emit(error(requestId, "Camera2 error " + code + "."));
-            emit(event("camera-disconnected", requestId));
-            closeCamera(true);
+            onCameraInterrupted("camera-disconnected");
         }
     };
 
@@ -327,7 +352,7 @@ final class NativeCameraManager {
                 previewView.getHolder().setFixedSize(activeRecordingSize.getWidth(), activeRecordingSize.getHeight());
                 updatePreviewLayout();
             });
-            recordingFile = new File(captureDirectory, safeName(captureId) + ".mp4");
+            recordingFile = drillStorage.outputFile(safeName(captureId) + ".mp4");
             recorder = new MediaRecorder();
             recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
@@ -363,7 +388,7 @@ final class NativeCameraManager {
                         CaptureRequest.Builder builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
                         activeRecordingRequestTag="recording-"+captureId;
                         builder.setTag(activeRecordingRequestTag);
-                        metadataSamplingStride=highSpeedRecordingActive?4:1;
+                        metadataSamplingStride=highSpeedRecordingActive && !sweepAllFrameResults ? 4 : 1;
                         builder.addTarget(previewSurface);
                         builder.addTarget(recordSurface);
                         if (!highSpeedRecordingActive && analysisReader != null) builder.addTarget(analysisReader.getSurface());
@@ -371,8 +396,8 @@ final class NativeCameraManager {
                         else configureShotAnalysis(builder, false);
                         if (highSpeedRecordingActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                             CameraConstrainedHighSpeedCaptureSession highSpeedSession = (CameraConstrainedHighSpeedCaptureSession) session;
-                            highSpeedSession.setRepeatingBurst(highSpeedSession.createHighSpeedRequestList(builder.build()), captureCallback, cameraHandler);
-                        } else session.setRepeatingRequest(builder.build(), captureCallback, cameraHandler);
+                            recordingSequenceId = highSpeedSession.setRepeatingBurst(highSpeedSession.createHighSpeedRequestList(builder.build()), captureCallback, cameraHandler);
+                        } else recordingSequenceId = session.setRepeatingRequest(builder.build(), captureCallback, cameraHandler);
                         recorder.start();
                         if (captureAudio) startPcmAudio(captureId);
                         recording = true;
@@ -437,20 +462,57 @@ final class NativeCameraManager {
     }
 
     void stopRecording(String requestId) {
-        postCamera(() -> stopRecordingNow(requestId));
+        postCamera(() -> {
+            if (!sweepAllFrameResults || !recording || session == null || recordingSequenceId < 0) {
+                stopRecordingNow(requestId);
+                return;
+            }
+            if (!drainingRecordingRequestId.isEmpty()) {
+                emit(error(requestId, "Native recording is already stopping."));
+                return;
+            }
+            try {
+                // Camera2 may still deliver results for frames already sent to
+                // the encoder. Keep collecting until the repeating sequence ends.
+                drainingRecordingRequestId = requestId;
+                session.stopRepeating();
+                cameraHandler.postDelayed(() -> {
+                    if (requestId.equals(drainingRecordingRequestId) && pcmRecorder != null) pcmRecorder.requestStop();
+                }, 250L);
+                cameraHandler.postDelayed(() -> {
+                    if (requestId.equals(drainingRecordingRequestId)) finishRecordingDrain(false);
+                }, 3000L);
+            } catch (Exception error) { finishRecordingDrain(false); }
+        });
+    }
+
+    private void finishRecordingDrain(boolean completed) {
+        String requestId = drainingRecordingRequestId;
+        if (!requestId.isEmpty()) stopRecordingNow(requestId, completed);
     }
 
     private void stopRecordingNow(String requestId) {
+        stopRecordingNow(requestId, false);
+    }
+
+    private void stopRecordingNow(String requestId, boolean sequenceCompleted) {
+        drainingRecordingRequestId = "";
         if (!recording) { emit(error(requestId, "Native recording is not active.")); return; }
         try { session.stopRepeating(); } catch (Exception ignored) {}
+        if (sweepAllFrameResults && pcmRecorder != null) pcmRecorder.requestStop();
         try { recorder.stop(); }
         catch (Exception error) {
-            stopPcmAudio();
+            JSONObject pcmAudio = stopPcmAudio();
             if (recordingFile != null) recordingFile.delete();
             recording = false;
             highSpeedRecordingActive = false;
             releaseRecorder();
-            emit(error(requestId, "Native recording could not be finalized: " + error.getMessage()));
+            if (sweepAllFrameResults) {
+                JSONObject detail = event("recording-stopped", requestId);
+                put(detail, "recordingError", error.getMessage());
+                put(detail, "pcmAudio", pcmAudio);
+                emit(detail);
+            } else emit(error(requestId, "Native recording could not be finalized: " + error.getMessage()));
             createPreviewSession("");
             return;
         }
@@ -458,15 +520,11 @@ final class NativeCameraManager {
         recording = false;
         releaseRecorder();
         JSONObject pcmAudio = stopPcmAudio();
-        if (recordingFile != null && recordingFile.isFile()) mediaFiles.put(recordingFile.getName(), recordingFile);
         JSONObject detail = event("recording-stopped", requestId);
-        if (recordingFile != null) {
-            put(detail, "url", "https://appassets.androidplatform.net/native-media/" + recordingFile.getName());
-            put(detail, "bytes", recordingFile.length());
-            put(detail, "mimeType", "video/mp4");
-        }
+        attachVideoFile(detail);
         put(detail, "pcmAudio", pcmAudio);
         put(detail, "highSpeed", wasHighSpeed);
+        put(detail, "cameraSequenceCompleted", sequenceCompleted);
         emit(detail);
         highSpeedRecordingActive = false;
         try {
@@ -574,7 +632,8 @@ final class NativeCameraManager {
             CaptureRequest.Builder builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
             builder.addTarget(stillReader.getSurface());
             builder.setTag(requestId);
-            configureCalibrationStill(builder, options);
+            if (options.optBoolean("automatic", false)) configureShotAnalysis(builder, false);
+            else configureCalibrationStill(builder, options);
             Integer orientation = cameraManager.getCameraCharacteristics(activeCameraId).get(CameraCharacteristics.SENSOR_ORIENTATION);
             if (orientation != null) {
                 int jpegRotation = jpegOrientation(orientation, cameraManager.getCameraCharacteristics(activeCameraId).get(CameraCharacteristics.LENS_FACING));
@@ -677,7 +736,7 @@ final class NativeCameraManager {
         // explicitly returns to preview after the last persisted still.
         stillIoExecutor.execute(() -> {
             try {
-                File file = new File(captureDirectory, captureId + ".jpg");
+                File file = drillStorage.outputFile(captureId + ".jpg");
                 if (!file.createNewFile()) throw new java.io.IOException("Capture file already exists: " + file.getName());
                 try (FileOutputStream output = new FileOutputStream(file)) { output.write(bytes); }
                 mediaFiles.put(file.getName(), file);
@@ -737,7 +796,7 @@ final class NativeCameraManager {
                         return;
                     }
                     try {
-                        File file = new File(captureDirectory, safeName(captureId) + ".jpg");
+                        File file = drillStorage.outputFile(safeName(captureId) + ".jpg");
                         try (FileOutputStream output = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.JPEG, 94, output); }
                         mediaFiles.put(file.getName(), file);
                         JSONObject detail = event("still-captured", requestId);
@@ -838,13 +897,42 @@ final class NativeCameraManager {
     }
 
     private void startPcmAudio(String captureId) throws Exception {
-        File wav = new File(captureDirectory, safeName(captureId) + ".wav");
-        File metadata = new File(captureDirectory, safeName(captureId) + "-audio.json");
+        File wav = drillStorage.outputFile(safeName(captureId) + ".wav");
+        File metadata = drillStorage.outputFile(safeName(captureId) + "-audio.json");
         NativePcmRecorder next = new NativePcmRecorder();
         next.start(wav, metadata);
         pcmRecorder = next;
         pcmAudioFile = wav;
         pcmMetadataFile = metadata;
+    }
+
+    void startStandaloneAudio(String requestId, String captureId) {
+        activity.runOnUiThread(() -> {
+            if (hasMicrophonePermission()) {
+                postCamera(() -> startStandaloneAudioNow(requestId, captureId));
+            } else {
+                pendingAudioRequestId = requestId;
+                pendingAudioCaptureId = captureId;
+                activity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, PERMISSION_REQUEST);
+            }
+        });
+    }
+
+    private void startStandaloneAudioNow(String requestId, String captureId) {
+        try {
+            if (!hasMicrophonePermission()) throw new IllegalStateException("Microphone permission is required for audio capture.");
+            if (pcmRecorder != null) throw new IllegalStateException("A microphone recording is already active.");
+            startPcmAudio(captureId);
+            emit(event("standalone-audio-started", requestId));
+        } catch (Exception error) { emit(error(requestId, error.getMessage())); }
+    }
+
+    void stopStandaloneAudio(String requestId) {
+        postCamera(() -> {
+            JSONObject detail = event("standalone-audio-stopped", requestId);
+            put(detail, "pcmAudio", stopPcmAudio());
+            emit(detail);
+        });
     }
 
     private JSONObject stopPcmAudio() {
@@ -874,10 +962,13 @@ final class NativeCameraManager {
 
     private void stopNow(String requestId) {
         if (recording) stopRecordingNow("");
+        String pendingStart = startRequestId;
+        boolean starting = cameraRequested && (camera == null || !pendingPreviewRequestId.isEmpty());
         cameraRequested = false;
         startRequestId = "";
         pendingPermissionRequestId = "";
         closeCamera(true);
+        if (starting && !pendingStart.isEmpty()) emit(error(pendingStart, "Native camera opening was canceled."));
         emit(event("camera-stopped", requestId));
     }
 
@@ -886,20 +977,35 @@ final class NativeCameraManager {
     }
 
     private void onHostPauseNow() {
-        if (!cameraRequested || (camera == null && !recording)) return;
-        JSONObject detail = event("camera-suspended", "");
+        if (camera == null && !recording) {
+            if (pcmRecorder != null) {
+                JSONObject detail = event("standalone-audio-interrupted", "");
+                put(detail, "pcmAudio", stopPcmAudio());
+                emit(detail);
+            }
+            return;
+        }
+        onCameraInterrupted("camera-suspended");
+    }
+
+    private void attachVideoFile(JSONObject detail) {
+        if (recordingFile == null || !recordingFile.isFile()) return;
+        mediaFiles.put(recordingFile.getName(), recordingFile);
+        put(detail, "sourceName", recordingFile.getName());
+        put(detail, "url", "https://appassets.androidplatform.net/native-media/" + recordingFile.getName());
+        put(detail, "bytes", recordingFile.length());
+        put(detail, "mimeType", "video/mp4");
+    }
+
+    private void onCameraInterrupted(String type) {
+        JSONObject detail = event(type, "");
         put(detail, "cameraId", activeCameraId);
         put(detail, "recordingInterrupted", recording);
         if (recording) {
             try { if (session != null) session.stopRepeating(); } catch (Exception ignored) {}
             try {
                 recorder.stop();
-                if (recordingFile != null && recordingFile.isFile()) {
-                    mediaFiles.put(recordingFile.getName(), recordingFile);
-                    put(detail, "url", "https://appassets.androidplatform.net/native-media/" + recordingFile.getName());
-                    put(detail, "bytes", recordingFile.length());
-                    put(detail, "mimeType", "video/mp4");
-                }
+                attachVideoFile(detail);
             } catch (Exception error) {
                 if (recordingFile != null) recordingFile.delete();
                 put(detail, "recordingError", error.getMessage());
@@ -924,6 +1030,8 @@ final class NativeCameraManager {
         put(state, "sweepConfiguration", sweepProfileActive ? sweepConfigurationJson() : null);
         put(state, "analysisSize", analysisSize == null ? null : sizeJson(analysisSize));
         put(state, "pcmRecording", pcmRecorder != null && pcmRecorder.isRunning());
+        NativePcmRecorder activeAudio = pcmRecorder;
+        put(state, "pcmHealth", activeAudio == null ? null : activeAudio.health());
         put(state, "appliedSettings", lastAppliedSettings);
         return state.toString();
     }
@@ -955,9 +1063,10 @@ final class NativeCameraManager {
     File mediaFile(String name) {
         if (name == null || name.contains("/") || name.contains("..")) return null;
         File file = mediaFiles.get(name);
-        if (file == null) {
-            File candidate = new File(captureDirectory, name);
-            if (candidate.isFile()) {
+        if (file == null || !file.isFile()) {
+            File candidate = drillStorage.outputFile(name);
+            if (!candidate.isFile()) candidate = drillStorage.findRecording(name);
+            if (candidate != null && candidate.isFile()) {
                 file = candidate;
                 mediaFiles.put(name, candidate);
             }
@@ -987,9 +1096,17 @@ final class NativeCameraManager {
     }
 
     String storeDeveloperText(String filename, String content) {
+        return writeDeveloperText(filename, content, false);
+    }
+
+    String appendDeveloperText(String filename, String content) {
+        return writeDeveloperText(filename, content, true);
+    }
+
+    private String writeDeveloperText(String filename, String content, boolean append) {
         String safe = safeName(filename == null ? "developer-artifact.json" : filename);
-        File file = new File(captureDirectory, safe);
-        try (FileOutputStream output = new FileOutputStream(file)) {
+        File file = drillStorage.outputFile(safe);
+        try (FileOutputStream output = new FileOutputStream(file, append)) {
             output.write((content == null ? "" : content).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             mediaFiles.put(file.getName(), file);
             JSONObject result = new JSONObject();
@@ -1003,6 +1120,109 @@ final class NativeCameraManager {
         }
     }
 
+    void indexVideoTimestamps(String requestId, String sourceName, String filename, String frameResultsName, String alignmentName) {
+        stillIoExecutor.execute(() -> {
+            File video = mediaFile(sourceName);
+            File index = drillStorage.outputFile(safeName(filename));
+            File alignment = drillStorage.outputFile(safeName(alignmentName));
+            MediaExtractor extractor = new MediaExtractor();
+            try {
+                if (video == null) throw new IllegalStateException("Recording file is unavailable.");
+                extractor.setDataSource(video.getAbsolutePath());
+                int track = 0;
+                while (track < extractor.getTrackCount() && !extractor.getTrackFormat(track)
+                        .getString(MediaFormat.KEY_MIME).startsWith("video/")) track++;
+                if (track == extractor.getTrackCount()) throw new IllegalStateException("Recording contains no video track.");
+                extractor.selectTrack(track);
+                long count = 0;
+                long matched = 0;
+                long lastSensorNs = 0;
+                long lastPresentationUs = 0;
+                boolean spacingMatches = true;
+                try (CameraFrameTimestamps cameraTimes = new CameraFrameTimestamps(mediaFile(frameResultsName));
+                     BufferedWriter writer = new BufferedWriter(new FileWriter(index));
+                     BufferedWriter mapping = new BufferedWriter(new FileWriter(alignment))) {
+                    writer.write("sample_index,presentation_time_us\n");
+                    mapping.write("sample_index,camera_result_index,sensor_timestamp_ns\n");
+                    for (long timeUs = extractor.getSampleTime(); timeUs >= 0; timeUs = extractor.getSampleTime()) {
+                        writer.write(count + "," + timeUs + "\n");
+                        Long sensorNs = spacingMatches ? cameraTimes.next() : null;
+                        if (sensorNs != null) {
+                            // The MP4 starts at a relative time. Check every
+                            // interval before accepting an ordinal association.
+                            long sensorDeltaNs = sensorNs - lastSensorNs;
+                            long presentationDeltaNs = (timeUs - lastPresentationUs) * 1000;
+                            spacingMatches = count == 0 || (sensorDeltaNs > 0 && presentationDeltaNs > 0
+                                    && Math.abs(sensorDeltaNs - presentationDeltaNs) <= 250_000);
+                            if (spacingMatches) {
+                                mapping.write(count + "," + matched++ + "," + sensorNs + "\n");
+                                lastSensorNs = sensorNs;
+                                lastPresentationUs = timeUs;
+                            }
+                        }
+                        count++;
+                        if (!extractor.advance()) break;
+                    }
+                }
+                mediaFiles.put(index.getName(), index);
+                JSONObject detail = event("video-timestamps-indexed", requestId);
+                put(detail, "sourceName", index.getName());
+                put(detail, "sampleCount", count);
+                if (spacingMatches && matched > 0) {
+                    mediaFiles.put(alignment.getName(), alignment);
+                    put(detail, "alignmentSourceName", alignment.getName());
+                } else {
+                    alignment.delete();
+                    matched = 0;
+                }
+                put(detail, "matchedSamples", matched);
+                put(detail, "firstSampleAssumedToMatchFirstCameraResult", matched > 0);
+                put(detail, "maximumIntervalErrorNs", 250_000);
+                emit(detail);
+            } catch (Exception failure) {
+                index.delete();
+                alignment.delete();
+                emit(error(requestId, "Could not index MP4 timestamps: " + failure.getMessage()));
+            } finally { extractor.release(); }
+        });
+    }
+
+    private static final class CameraFrameTimestamps implements AutoCloseable {
+        private final BufferedReader reader;
+        private JSONArray frames = new JSONArray();
+        private int index;
+        private boolean exhausted;
+
+        CameraFrameTimestamps(File file) throws Exception {
+            reader = file == null ? null : new BufferedReader(new FileReader(file));
+        }
+
+        Long next() throws Exception {
+            if (reader == null || exhausted) return null;
+            while (index >= frames.length()) {
+                String line = reader.readLine();
+                if (line == null) return null;
+                JSONObject batch = new JSONObject(line);
+                if (batch.optLong("droppedFrames") > 0) {
+                    exhausted = true;
+                    return null;
+                }
+                frames = batch.getJSONArray("frames");
+                index = 0;
+            }
+            JSONArray frame = frames.getJSONArray(index++);
+            if (frame.isNull(0)) {
+                exhausted = true;
+                return null;
+            }
+            return frame.getLong(0);
+        }
+
+        @Override public void close() throws java.io.IOException {
+            if (reader != null) reader.close();
+        }
+    }
+
     String clearStoredMedia() {
         int deleted = 0;
         long bytes = 0;
@@ -1010,6 +1230,7 @@ final class NativeCameraManager {
         File[] stored = captureDirectory.listFiles(File::isFile);
         if (stored != null) for (File file : stored) {
             if (isActiveRecordingFile(file)) continue;
+            if (file.getName().startsWith("drill-run-")) continue;
             long length = Math.max(0, file.length());
             if (file.delete()) {
                 mediaFiles.remove(file.getName());
@@ -1056,6 +1277,14 @@ final class NativeCameraManager {
     }
 
     private final CameraCaptureSession.CaptureCallback captureCallback = new CameraCaptureSession.CaptureCallback() {
+        @Override public void onCaptureSequenceCompleted(CameraCaptureSession completedSession, int sequenceId, long frameNumber) {
+            if (completedSession == session && sequenceId == recordingSequenceId) finishRecordingDrain(true);
+        }
+
+        @Override public void onCaptureSequenceAborted(CameraCaptureSession abortedSession, int sequenceId) {
+            if (abortedSession == session && sequenceId == recordingSequenceId) finishRecordingDrain(false);
+        }
+
         @Override public void onCaptureCompleted(CameraCaptureSession session, CaptureRequest request, TotalCaptureResult result) {
             lastFocusDistance = result.get(CaptureResult.LENS_FOCUS_DISTANCE);
             lastExposureTimeNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
@@ -1063,8 +1292,7 @@ final class NativeCameraManager {
             boolean recordingRequest=activeRecordingRequestTag.equals(request.getTag());
             long highSpeedIndex = highSpeedRecordingActive&&recordingRequest ? highSpeedCaptureCallbackCount++ : 0;
             // JSON construction and retained metadata at 240 callbacks/s can delay
-            // the camera handler.  Sample settings at 8 Hz and timing metadata at
-            // 60 Hz; encoded-frame PTS remains the source for per-frame timing.
+            // the camera handler. Sample the settings summary at 8 Hz.
             if (!highSpeedRecordingActive || highSpeedIndex % 30 == 0) lastAppliedSettings = captureSettings(result);
             if (!pendingPreviewRequestId.isEmpty()) {
                 String requestId = pendingPreviewRequestId;
@@ -1090,7 +1318,7 @@ final class NativeCameraManager {
                 emit(detail);
             }
             if (!recording||!recordingRequest) return;
-            if (highSpeedRecordingActive && highSpeedIndex % 4 != 0) return;
+            if (highSpeedRecordingActive && highSpeedIndex % metadataSamplingStride != 0) return;
             JSONArray frame = new JSONArray();
             add(frame, result.get(CaptureResult.SENSOR_TIMESTAMP));
             add(frame, SystemClock.elapsedRealtimeNanos());
@@ -1193,6 +1421,7 @@ final class NativeCameraManager {
             sweepProfileActive = configuration.optBoolean("enabled", true);
             sweepHighSpeed = sweepProfileActive && configuration.optBoolean("highSpeed", false);
             sweepManual = sweepProfileActive && configuration.optBoolean("manual", false);
+            sweepAllFrameResults = sweepProfileActive && configuration.optBoolean("allFrameResults", false);
             sweepWidth = Math.max(176, configuration.optInt("width", 3840));
             sweepHeight = Math.max(144, configuration.optInt("height", 2160));
             sweepFrameRate = Math.max(1, configuration.optInt("fps", sweepHighSpeed ? 120 : 30));
@@ -1217,6 +1446,7 @@ final class NativeCameraManager {
         put(configuration, "enabled", sweepProfileActive);
         put(configuration, "highSpeed", sweepHighSpeed);
         put(configuration, "manual", sweepManual);
+        put(configuration, "allFrameResults", sweepAllFrameResults);
         put(configuration, "width", sweepWidth);
         put(configuration, "height", sweepHeight);
         put(configuration, "fps", sweepFrameRate);
@@ -1478,6 +1708,8 @@ final class NativeCameraManager {
         return true;
     }
     private void closeCamera(boolean hide) {
+        drainingRecordingRequestId = "";
+        recordingSequenceId = -1;
         if (!pendingStillRequestId.isEmpty() && stillCapturePairer.pendingCount() > 0) failPendingStill(pendingStillRequestId, "Camera closed before the still image and capture result were paired.");
         stillCapturePairer.clear();
         pendingPreviewRequestId = "";
@@ -1512,7 +1744,7 @@ final class NativeCameraManager {
         cameraHandler = null;
         cameraThread = null;
         if (handler != null) handler.post(() -> {
-            if (cameraRequested || recording) onHostPauseNow();
+            if (cameraRequested || recording || pcmRecorder != null) onHostPauseNow();
             else closeCamera(true);
             if (thread != null) thread.quitSafely();
             stillIoExecutor.shutdown();
@@ -1555,6 +1787,7 @@ final class NativeCameraManager {
             // Budget two compressed JPEG buffers at a conservative 0.4 bytes/pixel,
             // plus nine originals at 0.5 bytes/pixel; retain 128 MiB free storage.
             if (pixels * 0.8 > memoryBudget || pixels * 4.5 > diskBudget) continue;
+            if (size.getWidth() == 3840 && size.getHeight() == 2160) return size;
             if (best == null || pixels > (long) best.getWidth() * best.getHeight()) best = size;
         }
         return best;
@@ -1570,7 +1803,7 @@ final class NativeCameraManager {
     private static String sizeText(Size size) { return size == null ? "none" : size.getWidth() + "x" + size.getHeight(); }
     private String activeProfileName() { return sweepProfileActive ? "camera-settings-sweep" : calibrationProfileActive ? "calibration-locked" : trackingProfileActive ? "tracking-locked" : "shot-analysis"; }
     private static String safeName(String value) { return (value == null ? "capture" : value).replaceAll("[^A-Za-z0-9._-]", "_"); }
-    private void emit(JSONObject detail) { String script = "window.__nativeCameraEvent&&window.__nativeCameraEvent(" + JSONObject.quote(detail.toString()) + ")"; activity.runOnUiThread(() -> webView.evaluateJavascript(script, null)); }
+    void emit(JSONObject detail) { String script = "window.__nativeCameraEvent&&window.__nativeCameraEvent(" + JSONObject.quote(detail.toString()) + ")"; activity.runOnUiThread(() -> webView.evaluateJavascript(script, null)); }
     private static JSONObject event(String type, String requestId) { JSONObject object = new JSONObject(); put(object, "type", type); put(object, "requestId", requestId); return object; }
     private static JSONObject error(String requestId, String message) { JSONObject object = event("error", requestId); put(object, "message", message == null ? "Native camera error" : message); return object; }
     private static void put(JSONObject object, String key, Object value) { try { object.put(key, value == null ? JSONObject.NULL : value); } catch (Exception ignored) {} }
