@@ -22,7 +22,7 @@ Portable drills use human-readable JSON and are shared by file import/export, UR
     "robotPoseReference": "base_back",
     "robotPose": {"x": 0, "y": 0, "z": 0, "yawDeg": 0, "pitchDeg": 0, "rollDeg": 0, "placement": "table"},
     "startNodeId": "shot-1",
-    "settings": {"repetitions": 0, "delayBetweenSets": 0, "firstShotTiming": {"mode": "adaptive", "speedPct": 100}},
+    "settings": {"repetitions": 0, "delayBetweenSets": 0},
     "nodes": [
       {"id": "shot-1", "type": "shot", "label": "Backhand", "x": 300, "y": 260,
        "params": {"speedMps": 5.8, "spinRps": 8, "elevationDeg": 10.5, "aimDeg": -8},
@@ -54,7 +54,9 @@ Version 1 allows the same current graph node types as the app (`shot`, `serve`, 
 
 Shot `variation` is optional. Placement values are half-widths around the nominal modeled landing point. Clearance is measured from the top of the physical net to the bottom of the ball. Speed and spin ranges are physical launch values. Imported variation ranges are validated before the drill preview is shown.
 
-Connection timing is optional for compatibility. `timingMode: "adaptive"` derives the delay from the exact varied balls and uses `autoSpeedPct` as a rate from 50–200%. `timingMode: "manual"` uses `delaySeconds`. Missing timing fields retain the version-1 manual-delay behavior. Continuous Run uses the first traversed graph connection for loop-entry timing; a single-ball drill without an edge falls back to Adaptive Auto. The legacy `firstShotTiming` field remains accepted on import but is no longer a separate Run control.
+`timingMode: "adaptive"` derives the delay from the exact varied balls and uses `autoSpeedPct` as a rate from 50–200%. `timingMode: "manual"` uses `delaySeconds`. Continuous Run uses the first traversed graph connection for loop-entry timing; a single-ball drill without an edge falls back to Adaptive Auto.
+
+A repeater carries the incoming timing through its default Repeat and Finish connections. A custom rate or positive manual delay on a repeater output replaces the incoming interval. When a repeater finishes at END, there is no interval to carry past the last ball.
 
 ## Links and QR
 

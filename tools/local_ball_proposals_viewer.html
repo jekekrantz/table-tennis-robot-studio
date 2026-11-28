@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ball proposal inspector</title>
+<style>
+:root{color-scheme:dark;background:#16191c;color:#eef1f3;font:15px system-ui}
+body{max-width:1450px;margin:22px auto;padding:0 16px}h1{font-size:1.45rem;margin:0 0 14px}
+.controls,.legend,.zoom-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:9px 0}
+button,select{font:inherit;padding:5px 8px}input[type=range]{flex:1;min-width:130px}
+main{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:14px}
+figure{margin:0;min-width:0}figcaption{margin:0 0 6px}svg.scene{display:block;width:100%;background:#0b0d0e;aspect-ratio:16/9}
+#zoom{aspect-ratio:4/3;cursor:grab}#zoom:active{cursor:grabbing}#overview .proposals{cursor:pointer}
+#scale{width:min(320px,100%);height:31px}small,#detail{color:#c0cad1}
+@media(max-width:850px){main{grid-template-columns:1fr}}
+</style>
+<h1>Ball proposal inspector</h1>
+<div class="controls">
+  <label>Shot <select id="shot"></select></label>
+  <button id="prev" aria-label="Previous frame">←</button><button id="next" aria-label="Next frame">→</button>
+  <button id="prevAdded">Previous added</button><button id="nextAdded">Next added</button>
+  <label><input type="checkbox" id="overlay" checked> Outlines</label>
+  <label><input type="checkbox" id="added" checked> Added proposals</label>
+  <label><input type="checkbox" id="original" checked> Originals</label>
+  <label id="alternativeControl" hidden><input type="checkbox" id="alternatives"> Overlapping alternatives</label>
+</div>
+<div class="controls"><label for="frame">Frame</label><input id="frame" type="range" min="0" step="1"><output id="status"></output></div>
+<div class="legend">
+  <span>Evidence score</span><svg id="scale" viewBox="0 0 320 31" role="img" aria-label="Evidence score 0 to 8000"></svg>
+  <small>White tick: added proposal · outline color is fixed across shots</small>
+</div>
+<main>
+  <figure><figcaption>Full frame · click a proposal or a point to inspect</figcaption>
+    <svg id="overview" class="scene" viewBox="0 0 1280 720">
+      <image width="1280" height="720"/><g class="proposals"></g><rect class="crop" fill="none" stroke="#e1e7ee" stroke-opacity=".65" vector-effect="non-scaling-stroke" pointer-events="none"/>
+    </svg>
+  </figure>
+  <figure><figcaption>Detail · wheel to zoom, drag to pan</figcaption>
+    <svg id="zoom" class="scene" viewBox="0 0 128 96">
+      <image width="1280" height="720"/><g class="proposals"></g>
+    </svg>
+    <div class="zoom-controls">
+      <label>Proposal <select id="proposal"></select></label>
+      <button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button>
+      <button id="recenter">Recenter</button>
+      <label><input type="checkbox" id="detailOverlay" checked> Detail outline</label>
+      <label><input type="checkbox" id="detailAll"> All outlines in detail</label>
+    </div>
+    <p id="detail"></p>
+  </figure>
+</main>
+<script>
+const data=__DATA__, colors=__COLORS__;
+const el=id=>document.getElementById(id);
+const shot=el("shot"), slider=el("frame"), menu=el("proposal");
+const overview=el("overview"), zoom=el("zoom");
+const scale=s=>colors[Math.round(255*Math.max(0,Math.min(1,s/8000)))];
+el("scale").innerHTML=colors.map((c,i)=>`<rect x="${10+i*300/256}" y="1" width="1.3" height="10" fill="${c}"/>`).join("")+
+ [0,2000,4000,6000,8000].map((n,i)=>`<text x="${10+75*i}" y="25" fill="currentColor" font-size="11" text-anchor="${i===0?"start":i===4?"end":"middle"}">${n===8000?"8000+":n}</text>`).join("");
+data.forEach((s,i)=>shot.add(new Option(s.shot,i)));
+const current=()=>data[+shot.value], frame=()=>current().frames[+slider.value];
+let center=[640,360], span=128, selected=-1;
+el("alternativeControl").hidden=!data.some(s=>s.frames.some(f=>f.candidates.some(p=>"alternativeTo" in p)));
+function visible(p){
+  return (!("alternativeTo" in p) || el("alternatives").checked) &&
+    (p.sampledLocal ? el("added").checked : el("original").checked);
+}
+function shapes(detail){
+  if(!el("overlay").checked || (detail && !el("detailOverlay").checked))return "";
+  return frame().candidates.map((p,i)=>{
+    if(!visible(p) || (detail && i!==selected && !el("detailAll").checked))return "";
+    const a=Math.max(4,(p.diameter+p.blur)/2), b=Math.max(4,p.diameter/2), phi=p.angle*180/Math.PI;
+    const title=`${p.sampledLocal?"Added":"Original"} · score ${p.score.toFixed(0)}`;
+    // A small tick outside the outline marks added proposals without obscuring the center.
+    const tick=p.sampledLocal?`<path d="M ${p.x+a+2},${p.y} h 3" stroke="white" stroke-width="1" vector-effect="non-scaling-stroke"/>`:"";
+    return `<g data-index="${i}"><title>${title}</title><ellipse cx="${p.x}" cy="${p.y}" rx="${a}" ry="${b}" transform="rotate(${phi} ${p.x} ${p.y})" fill="${detail?"none":"transparent"}" stroke="${scale(p.score)}" stroke-width="${detail?(i===selected?1:.7):(i===selected?1.8:1.2)}" opacity="${detail&&i!==selected?.58:.95}" vector-effect="non-scaling-stroke"/>${tick}</g>`;
+  }).join("");
+}
+function drawOverlays(){
+  overview.querySelector(".proposals").innerHTML=shapes(false);
+  zoom.querySelector(".proposals").innerHTML=shapes(true);
+  const h=span*.75, left=center[0]-span/2, top=center[1]-h/2;
+  zoom.setAttribute("viewBox",`${left} ${top} ${span} ${h}`);
+  const crop=overview.querySelector(".crop");
+  for(const [key,value] of Object.entries({x:left,y:top,width:span,height:h}))crop.setAttribute(key,value);
+}
+function pick(index){
+  selected=index;
+  const p=frame().candidates[index];
+  if(p)center=[p.x,p.y];
+  menu.value=String(index);
+  el("detail").textContent=p?`${p.sampledLocal?"Added":"Original"} · score ${p.score.toFixed(0)} · diameter ${p.diameter.toFixed(1)} px · blur ${p.blur.toFixed(1)} px${p.shadeGradient!=null?` · shading ${p.shadeGradient.toFixed(0)} gray levels/radius`:""}${p.sampledLocal?` · improved by ${p.improvement.toFixed(0)}`:""}`:"No scored proposal in this frame.";
+  drawOverlays();
+}
+function draw(){
+  const f=frame(), s=current();
+  const src=`../full-frame-ball-candidates-720p240/${s.shot}/${f.frame}.jpg`;
+  overview.querySelector("image").setAttribute("href",src);
+  zoom.querySelector("image").setAttribute("href",src);
+  el("status").textContent=`Frame ${f.frame} · ${((f.seconds-s.fire)*1000).toFixed(1)} ms · ${f.candidates.length} proposals · ${f.candidates.filter(p=>p.sampledLocal).length} added`;
+  const options=f.candidates.map((p,i)=>[p,i]).filter(([p])=>visible(p)).reverse();
+  menu.replaceChildren(...options.map(([p,i])=>new Option(`${p.sampledLocal?"Added":"Original"} · ${Math.round(p.score)}`,i)));
+  menu.disabled=!options.length;
+  const added=options.find(([p])=>p.sampledLocal);
+  const continuing=options.length?options.reduce((best,item)=>{
+    const distance=p=>Math.hypot(p.x-center[0],p.y-center[1]);
+    return distance(item[0])<distance(best[0])?item:best;
+  }):null;
+  pick((added ?? (continuing&&Math.hypot(continuing[0].x-center[0],continuing[0].y-center[1])<45?continuing:options[0]))?.[1] ?? -1);
+  history.replaceState(null,"","#"+s.shot+"/"+f.frame);
+}
+function select(number){
+  const fs=current().frames;
+  slider.max=fs.length-1;
+  const i=fs.findIndex(f=>f.frame===number);
+  slider.value=i>=0?i:Math.max(0,fs.findIndex(f=>f.candidates.some(p=>p.sampledLocal)));
+  draw();
+}
+function step(delta){slider.value=Math.max(0,Math.min(+slider.max,+slider.value+delta));draw()}
+function jumpAdded(direction){
+  const fs=current().frames;
+  for(let d=1;d<=fs.length;d++){
+    const i=(+slider.value+direction*d+fs.length)%fs.length;
+    if(fs[i].candidates.some(p=>p.sampledLocal&&visible(p))){slider.value=i;draw();return}
+  }
+}
+function magnify(factor){span=Math.max(20,Math.min(1024,span*factor));drawOverlays()}
+function position(svg,event){
+  return new DOMPoint(event.clientX,event.clientY).matrixTransform(svg.getScreenCTM().inverse());
+}
+overview.onclick=event=>{
+  const proposal=event.target.closest("[data-index]");
+  if(proposal){pick(+proposal.dataset.index);return;}
+  const p=position(overview,event);center=[p.x,p.y];drawOverlays();
+};
+zoom.onwheel=event=>{event.preventDefault();magnify(Math.exp(event.deltaY*.0015))};
+let drag=null;
+zoom.onpointerdown=event=>{drag=[event.clientX,event.clientY,...center];zoom.setPointerCapture(event.pointerId)};
+zoom.onpointermove=event=>{
+  if(!drag)return;
+  const scale=zoom.getScreenCTM().a;
+  center=[drag[2]-(event.clientX-drag[0])/scale,drag[3]-(event.clientY-drag[1])/scale];
+  drawOverlays();
+};
+zoom.onpointerup=zoom.onpointercancel=()=>drag=null;
+el("prev").onclick=()=>step(-1);el("next").onclick=()=>step(1);
+el("prevAdded").onclick=()=>jumpAdded(-1);el("nextAdded").onclick=()=>jumpAdded(1);
+el("plus").onclick=()=>magnify(.8);el("minus").onclick=()=>magnify(1.25);
+el("recenter").onclick=()=>pick(selected);
+slider.oninput=draw;shot.onchange=()=>select();menu.onchange=()=>pick(+menu.value);
+for(const id of ["overlay","detailOverlay","detailAll"])el(id).onchange=drawOverlays;
+for(const id of ["added","original","alternatives"])el(id).onchange=draw;
+document.onkeydown=event=>{
+  if(["INPUT","SELECT"].includes(event.target.tagName))return;
+  if(event.key==="ArrowLeft")step(-1);
+  if(event.key==="ArrowRight")step(1);
+};
+const [name,number]=location.hash.slice(1).split("/");
+shot.value=Math.max(0,data.findIndex(s=>s.shot===name));select(+number);
+</script>
+</html>

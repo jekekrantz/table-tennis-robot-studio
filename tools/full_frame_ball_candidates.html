@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Full-frame ball candidates</title>
+<style>
+body{max-width:1280px;margin:20px auto;padding:0 12px;background:#181a1b;color:#eee;font:16px system-ui}
+input[type=range]{width:100%}main{position:relative}img,svg{width:100%;display:block}
+svg{position:absolute;inset:0;height:100%;pointer-events:none}a{color:#97dcff}
+</style>
+<h1>Full-frame ball candidates</h1>
+<p>Yellow outlines mark raw detections from the saved background model. The window runs from the robot event through the last frame inside the commanded table-flight prediction.</p>
+<label>Shot <select id="shot"></select></label>
+<button id="start">Shot event</button> <button id="end">Predicted table exit</button>
+<label><input type="checkbox" id="show" checked> Show candidates</label>
+<a id="download">Shot candidate JSON</a>
+<p id="status"></p><input id="slider" type="range" min="0" step="1" aria-label="Frame">
+<main><img id="frame" alt="Source frame"><svg id="marks" viewBox="0 0 1280 720" aria-hidden="true"></svg></main>
+<script>
+const data=__DATA__;
+const get=id=>document.getElementById(id), shot=get("shot"), slider=get("slider");
+data.forEach((s,i)=>shot.add(new Option(s.shot,i)));
+const selected=()=>data[+shot.value];
+function draw(){
+  const s=selected(), f=s.frames[+slider.value], dt=(f.seconds-s.fire)*1000;
+  get("frame").src=s.shot+"/"+f.frame+".jpg";
+  get("status").textContent=`Frame ${f.frame} · ${dt.toFixed(1)} ms after shot event · ${f.candidates.length} candidates`;
+  get("marks").innerHTML=get("show").checked ? f.candidates.map(b=>
+    `<ellipse cx="${b.x}" cy="${b.y}" rx="${b.width/2+3}" ry="${b.height/2+3}" fill="none" stroke="#ffde57" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`).join("") : "";
+  location.hash=s.shot+"/"+f.frame;
+}
+function jump(frame){
+  const s=selected();
+  slider.max=s.frames.length-1;
+  const i=s.frames.findIndex(f=>f.frame===frame);
+  slider.value=Math.max(0,i);
+  get("download").href=s.shot+"/candidates.json";
+  draw();
+}
+slider.oninput=get("show").onchange=draw;
+shot.onchange=get("start").onclick=()=>jump();
+get("end").onclick=()=>jump(selected().frames.at(-1).frame);
+document.onkeydown=e=>{
+  if(["INPUT","SELECT"].includes(e.target.tagName))return;
+  if(e.key==="ArrowLeft"){slider.stepDown();draw()}
+  if(e.key==="ArrowRight"){slider.stepUp();draw()}
+};
+const [name,frame]=location.hash.slice(1).split("/");
+shot.value=Math.max(0,data.findIndex(s=>s.shot===name)); jump(+frame);
+</script>
+</html>

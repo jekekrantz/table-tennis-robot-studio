@@ -281,8 +281,9 @@ def main():
                 pixels = np.rint(np.clip(run, -100000, 100000)).astype(np.int32)
                 geometry.append((color, pixels))
             run = []
-    detections={int(v['frame']):v for v in csv.DictReader((root/'background-analysis/trajectory.csv').open())}
-    observation_file=root/'background-analysis/trajectory.csv'
+    observation_file=Path(report.get('trajectorySource',root/'background-analysis/trajectory.csv'))
+    with observation_file.open() as stream:
+        detections={int(v['frame']):v for v in csv.DictReader(stream)}
     observed={o.frame:o for o in load_observations(observation_file,1)}
     background_file=fit/'stable-background.jpg'
     background=cv2.imread(str(background_file)) if background_file.exists() else None

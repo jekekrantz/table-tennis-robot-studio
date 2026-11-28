@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ball detection stages</title>
+<style>
+:root{color-scheme:dark;background:#171a1e;color:#eef2f5;font:15px system-ui}
+body{max-width:1500px;margin:20px auto;padding:0 14px}h1{font-size:1.45rem}label,button,select{font:inherit}
+button,select{padding:4px 8px}.controls{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin:10px 0}
+input[type=range]{min-width:130px;flex:1}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:14px}
+figure{margin:0}figcaption{margin:4px 0}svg{display:block;width:100%;aspect-ratio:16/9;background:#0d1012}
+small,output{color:#c0ccd5}a{color:#a4d9ff}
+</style>
+<h1>Ball detection stages</h1>
+<div class="controls"><label>Shot <select id="shot"></select></label>
+<button id="prev" aria-label="Previous frame">←</button><button id="next" aria-label="Next frame">→</button>
+<button id="zoom">Zoom to proposal</button><button id="reset">Full frame</button>
+<label><input id="outlines" type="checkbox" checked> Final outlines</label>
+<label><input id="alternatives" type="checkbox" autocomplete="off"> Overlapping alternatives</label>
+<a id="json">Shot data</a></div>
+<div class="controls"><label for="slider">Frame</label><input id="slider" type="range" min="0" step="1"><output id="status"></output></div>
+<p><small>Click any panel to center a shared crop. Scroll over the panels to zoom. Red and blue show positive and negative values on the signed maps. Final outlines are colored by swept-ball evidence score.</small></p>
+<main id="panels"></main>
+<script>
+const data=__DATA__, palette=__PALETTE__, $=id=>document.getElementById(id);
+const stages=[
+ ["observed","Observed frame"],["background","Predicted background"],["noise","Background noise σ · black to white, 0–12 gray levels"],
+ ["normalized","Noise-normalized residual · ±8σ"],["contrast","Evidence against ball · black = background could also be ball"],
+ ["evidence","Signed ball evidence · lit and shaded pixels · ±12"],["smoothed","Gaussian-smoothed evidence · ±6, σ = 2.5 px"],["final","Final proposals"]
+];
+const shot=$("shot"), slider=$("slider");
+data.forEach((s,i)=>shot.add(new Option(s.shot,i)));
+$("panels").innerHTML=stages.map(([key,title])=>`<figure><figcaption>${title}</figcaption><svg id="panel-${key}" viewBox="0 0 1280 720"><image width="1280" height="720"/><g></g></svg></figure>`).join("");
+const selected=()=>data[+shot.value], frame=()=>selected().frames[+slider.value];
+let span=1280, center=[640,360], follow=false;
+function marks(){
+ const p=frame().candidates.filter(b=>$("alternatives").checked||!("alternativeTo" in b));
+ $("panel-final").querySelector("g").innerHTML=$("outlines").checked?p.map(b=>{
+   const c=palette[Math.round(255*Math.min(1,b.score/8000))];
+   return `<ellipse cx="${b.x}" cy="${b.y}" rx="${Math.max(4,(b.diameter+b.blur)/2)}" ry="${Math.max(4,b.diameter/2)}" transform="rotate(${b.angle*180/Math.PI} ${b.x} ${b.y})" fill="none" stroke="${c}" stroke-width="1.2" vector-effect="non-scaling-stroke"/>`;
+ }).join(""):"";
+}
+function crop(){
+ const h=span*9/16,x=Math.max(0,Math.min(1280-span,center[0]-span/2)),y=Math.max(0,Math.min(720-h,center[1]-h/2));
+ for(const [key] of stages)$("panel-"+key).setAttribute("viewBox",`${x} ${y} ${span} ${h}`);
+}
+function followProposal(){
+ const b=frame().candidates.filter(p=>!("alternativeTo" in p)).sort((a,b)=>b.score-a.score)[0];
+ if(b)center=[b.x,b.y];
+}
+function draw(){
+ const s=selected(),f=frame();
+ for(const [key] of stages)$("panel-"+key).querySelector("image").setAttribute("href",`${s.shot}/${f.frame}-${key==="final"?"observed":key}.jpg`);
+ const final=f.candidates.filter(p=>!("alternativeTo" in p));
+ const newSeeds=final.filter(p=>p.seedSource==="smoothed evidence").length;
+ $("status").textContent=`Frame ${f.frame} · ${((f.seconds-s.fire)*1000).toFixed(1)} ms · ${final.length} proposals · ${newSeeds} from smoothed evidence`;
+ if(follow)followProposal();
+ marks();crop();
+ const detail=span<1280?[center[0].toFixed(2),center[1].toFixed(2),span.toFixed(1)].join("/"):"";
+ history.replaceState(null,"","#"+s.shot+"/"+f.frame+(detail?"/"+detail:""));
+}
+function setShot(n){
+ const s=selected();slider.max=s.frames.length-1;
+ const i=s.frames.findIndex(f=>f.frame===n);
+ slider.value=i>=0?i:Math.max(0,s.frames.findIndex(f=>f.candidates.length));
+ draw();
+}
+function step(n){slider.value=Math.max(0,Math.min(+slider.max,+slider.value+n));draw();}
+$("prev").onclick=()=>step(-1);$("next").onclick=()=>step(1);
+$("zoom").onclick=()=>{span=128;follow=true;followProposal();crop()};
+$("reset").onclick=()=>{span=1280;center=[640,360];follow=false;crop()};
+$("outlines").onchange=$("alternatives").onchange=marks;
+$("json").onclick=()=>{$("json").href=selected().shot+"/frames.json"};
+shot.onchange=()=>setShot();slider.oninput=draw;
+for(const [key] of stages){
+ const svg=$("panel-"+key);
+ svg.onclick=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());center=[p.x,p.y];if(span===1280)span=192;follow=false;crop()};
+ svg.onwheel=e=>{e.preventDefault();span=Math.max(32,Math.min(1280,span*Math.exp(e.deltaY*.0015)));crop()};
+}
+document.onkeydown=e=>{
+ if(["INPUT","SELECT"].includes(e.target.tagName))return;
+ if(e.key==="ArrowLeft")step(-1);
+ if(e.key==="ArrowRight")step(1);
+};
+const [name,n,x,y,width,cause]=location.hash.slice(1).split("/");
+if ($("shadows")) $("shadows").checked = cause === "shadow";
+$("alternatives").checked = ["overlap","replaced","duplicate"].includes(cause);
+if ([x,y,width].every(v=>v!==undefined&&Number.isFinite(Number(v)))) {
+ center=[+x,+y];
+ span=Math.max(32,Math.min(1280,+width));
+}
+shot.value=Math.max(0,data.findIndex(s=>s.shot===name));setShot(+n);
+</script>
+</html>

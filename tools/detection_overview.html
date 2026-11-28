@@ -1,0 +1,91 @@
+<style>
+[hidden]{display:none!important}
+:host{display:block;color:#eef2f5;font:inherit}
+h2{font-size:1.35rem;margin:0 0 10px}
+button,input,select{font:inherit}
+.overview-plots{display:grid;grid-template-columns:minmax(0,1fr) minmax(225px,29%);gap:14px;align-items:start}
+.preview{border:1px solid #364658;padding:8px;border-radius:4px;min-width:0}
+.preview svg{aspect-ratio:1}
+.preview output{display:block;min-height:2.5em;margin:.4em 0}
+.preview .legend{display:flex;gap:12px;flex-wrap:wrap}
+#trajectoryHover{display:block;min-height:2.6em}
+@media(max-width:760px){.overview-plots{grid-template-columns:minmax(0,1fr)}.preview{max-width:360px}}
+.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:10px 0}
+svg{display:block;width:100%;background:#101214}
+#scene{aspect-ratio:16/9;touch-action:none;cursor:grab}#scene:active{cursor:grabbing}
+#scale{width:300px;max-width:100%;height:32px;background:transparent}
+.dot{cursor:pointer}.dot circle{vector-effect:non-scaling-stroke}.dot:hover .ring,.dot:focus .ring{stroke:white;stroke-width:2}
+a{color:#a4d9ff}small{color:#b8c7d2}
+</style>
+<h2>Detections on the mean background</h2>
+<div class="controls">
+<button class="local-navigation" id="prev" aria-label="Previous shot">←</button>
+<label class="local-navigation">Shot <select id="shot"></select></label>
+<button class="local-navigation" id="next" aria-label="Next shot">→</button>
+<label><input type="checkbox" id="retained" checked> Retained</label>
+<label><input type="checkbox" id="shadow"> Rejected shadows</label>
+<label><input type="checkbox" id="overlap"> Overlapping alternatives</label>
+<label><input type="checkbox" id="replaced"> Replaced by joint fit</label>
+<label><input type="checkbox" id="duplicate"> Converged duplicates</label>
+<output id="count"></output>
+<a id="session3d" hidden>3D session view</a>
+<span id="recoveryControls" hidden>
+<label><input type="checkbox" id="showRecovered" checked> Recovered</label>
+<label><input type="checkbox" id="showFailedRecovery"> Failed recovery</label>
+<a id="recoveryReview">Review recovery attempts</a>
+</span>
+<button id="zoomOut" aria-label="Zoom out">−</button>
+<button id="zoomIn" aria-label="Zoom in">+</button>
+<button id="resetZoom">Reset zoom</button>
+</div>
+<div class="controls" id="trajectoryControls" hidden>
+<label>Trajectory <select id="trajectory"></select></label>
+<label><input type="checkbox" id="showPath" checked> Trajectory line</label>
+<label>Second trajectory <select id="secondaryTrajectory"><option value="-1">None</option></select></label>
+<label><input type="checkbox" id="connectDetections"> Connect detections to selected lines</label>
+<label id="otherPathsControl"><input type="checkbox" id="showOtherPaths"> Show second trajectory</label>
+<label><input type="checkbox" id="showGate"> Outlier threshold</label>
+<label id="reboundControl" hidden><input type="checkbox" id="showRebound" checked> Predicted rebound</label>
+<label id="impactControl" hidden><input type="checkbox" id="showImpactReference"> Full-track contact</label>
+<label><input type="checkbox" id="hideUnexplained"> Hide unexplained detections</label>
+<output id="fitSummary"></output>
+<a id="directReview" hidden>Inspect direct alignment patches</a>
+</div>
+<div class="controls" id="iterationControls" hidden>
+<label for="iteration">Refinement pass</label>
+<input type="range" id="iteration" min="0" step="1" style="flex:1;min-width:130px">
+<output id="iterationLabel"></output>
+<button id="finalIteration">Ranked result</button>
+</div>
+<div class="controls"><label>Color by <select id="colorBy">
+<option value="time">Time after shot event</option>
+<option value="quality">Detection quality</option>
+<option value="minor">Ellipse minimum diameter</option>
+<option value="ratio">Ellipse maximum / minimum diameter</option>
+<option value="fit">Trajectory error</option>
+<option value="directResidual">Signed direct image residual · after</option>
+<option value="robust">Robust weight</option>
+<option value="rebound">Predicted rebound error</option>
+<option value="audio">Audio impact fit</option>
+<option value="clearance">Distance to table surface</option>
+</select></label><label>Scale min <input id="scaleMin" type="number" step="any" style="width:5em"></label>
+<label>Scale max <input id="scaleMax" type="number" step="any" style="width:5em"></label>
+<button id="resetScale">Reset scale</button><svg id="scale" viewBox="0 0 300 32"></svg></div>
+<p><small id="propertyNote"></small></p>
+<p id="qualityNote" hidden><small>Quality is the saved image evidence score. Scores from different fit types can use different objectives.</small></p>
+<p><small id="interactionHint">Use the zoom buttons and drag to pan. Hover over a detection for its observed frame, or click for detection stages.</small></p>
+<p id="reboundNote" hidden><small><span id="reboundSummary"></span></small></p>
+<output id="trajectoryHover">Hover over a trajectory for sample details.</output>
+<div class="overview-plots">
+<svg id="scene" viewBox="0 0 1280 720" aria-label="Mean background and clickable detections">
+<image id="background" width="1280" height="720"/><g id="paths" pointer-events="none"></g><g id="dots"></g><g id="recoveryMarkers"></g>
+</svg>
+<section class="preview" aria-label="Observed detection crop">
+<strong>Observed detection</strong>
+<output id="detectionReadout">Hover over a detection or focus it with the keyboard.</output>
+<svg id="detectionCrop" viewBox="0 0 56 56" aria-label="Observed frame cropped to the detection" hidden>
+<image id="observed" width="1280" height="720"></image>
+<g id="cropOverlay"></g>
+</svg>
+<small class="legend"><span style="color:#68e9ff">Detection and center</span><span style="color:#ffb357">Trajectory and predicted center</span></small>
+</section></div>

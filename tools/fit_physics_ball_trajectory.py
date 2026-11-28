@@ -482,6 +482,7 @@ def main() -> None:
     parser.add_argument("--work-width", type=int, default=960)
     parser.add_argument("--background-model", type=Path)
     parser.add_argument("--review-dataset", type=Path, help='Single-shot dataset root: generate full review movie and numbered frames')
+    parser.add_argument("--report-only", action="store_true", help="Skip rendering the review video")
     parser.add_argument("--include-off-table", action='store_true', help='Diagnostic only: allow external collisions to contaminate fitting')
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -585,6 +586,7 @@ def main() -> None:
             "schema":"table-tennis-robot-studio/physics-trajectory-fit/v1",
             "model":"shared BallTrajectoryModel drag/Magnus/RK4 plus TableBounce",
             "configurationSource":str(args.config.resolve()),
+            "trajectorySource":str(args.trajectory_csv.resolve()),
             "audioBounceConstraint":config['capture'].get('audioAssociation'),
             "quality":{'imageConsistencyAccepted':image_consistent,'parametersNearBounds':bound_hits,
                        'reason':None if image_consistent else 'Large image residual or parameter at search bound; retain as rejection diagnostic'},
@@ -641,7 +643,7 @@ def main() -> None:
             subprocess.run([sys.executable,str(root/'tools/render_tracking_review.py'),str(args.review_dataset),
                 '--fit-dir',str(args.output_dir.resolve()),'--output',str(args.output_dir/'review')],check=True)
             shutil.copy2(args.output_dir/'review/review.mp4',args.output_dir/'physics-fit-overlay.mp4')
-        else:
+        elif not args.report_only:
             render_overlay(args.output_dir / "physics-fit-overlay.mp4", frames, fps, observations, final_result_for_overlay, projector, final_parameters)
         print(json.dumps(report, indent=2))
     finally:

@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Joint trajectory comparison</title>
+<style>
+:root { color-scheme:dark; background:#101622; color:#e1e8f1; font:14px system-ui,sans-serif }
+body { max-width:1550px; margin:22px auto; padding:0 18px }
+h1 { font-size:25px; margin:0 0 15px }
+h2 { font-size:15px; margin:0 0 8px }
+.controls { display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px; margin:10px 0 }
+label { display:inline-flex; align-items:center; gap:5px }
+button,select,input { font:inherit }
+input[type=number] { width:64px }
+main { margin-top:14px }
+figure { margin:0; min-width:0 }
+canvas { display:block; width:100%; height:clamp(380px,66vh,850px); background:#111c2b; touch-action:none; cursor:grab; border:1px solid #324256; box-sizing:border-box }
+canvas:active { cursor:grabbing }
+figcaption, #status { color:#adb9ca; padding:8px 0 }
+.model-details { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; align-items:start; margin:12px 0 }
+.model-details details { border:1px solid #364658; padding:9px 11px; border-radius:4px }
+.model-details summary { cursor:pointer; font-weight:600 }
+.model-details dl { margin-top:9px }
+dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,52%); gap:4px 10px; margin:0; font-variant-numeric:tabular-nums }
+dt { color:#aebccc } dd { margin:0; text-align:right }
+#hover { min-height:2.8em; margin:6px 0; font-variant-numeric:tabular-nums }
+#scale { display:inline-flex; align-items:center; gap:5px; font-variant-numeric:tabular-nums }
+#scale i { width:10px;height:12px;display:inline-block }
+#inspectionSection { margin:20px 0; border-top:1px solid #364658; padding-top:15px }
+a { color:#91d8f9 }
+@media(max-width:760px) { .model-details { grid-template-columns:1fr } }
+</style>
+<h1 id="title">Joint trajectory comparison</h1>
+<div class="controls">
+<label>Fit <select id="fit"></select></label>
+<label for="shot">Shot</label><input type="range" id="shot" min="0" max="0" step="1" value="0">
+<output id="shotNumber" for="shot">All shots</output>
+<button id="clearShot" disabled>Clear selection</button>
+<a id="jumpToDetections" href="#detectionsOverview" hidden>View detections</a>
+<label>Split <select id="split"><option value="">All recordings</option><option>train</option><option>validation</option><option>test</option></select></label>
+<label><input id="isolate" type="checkbox"> Isolate selected shot</label>
+<label>Color by <select id="metric"></select></label>
+<label>Min <input id="scaleMin" type="number" step="any"></label>
+<label>Max <input id="scaleMax" type="number" step="any"></label>
+<button id="auto">Auto scale</button>
+<output id="scale"></output>
+</div>
+<div class="controls">
+<label><input id="incoming" type="checkbox" checked> Incoming</label>
+<label><input id="launchExtension" type="checkbox" checked> Extrapolated launch</label>
+<label><input id="rebound" type="checkbox" checked> Rebound</label>
+<label><input id="contact" type="checkbox" checked> Ball centers at impact</label>
+<label><input id="contactError" type="checkbox" checked> Ball-to-table error</label>
+<label>Gap scale <select id="contactScale"><option value="1">1× actual</option><option value="5" selected>5×</option><option value="10">10×</option></select></label>
+<label><input id="table" type="checkbox" checked> Table and net</label>
+<label><input id="robot" type="checkbox" checked> Robot and launch points</label>
+<label><input id="phone" type="checkbox" checked> Phone</label>
+<label><input id="fov" type="checkbox" checked> Camera field of view</label>
+<button id="reset">Reset view</button><button id="top">Top</button><button id="side">Side</button>
+</div>
+<main>
+<figure>
+<canvas id="scene" aria-label="Interactive 3D plot of ball trajectories, table, robot and phone"></canvas>
+<figcaption>Drag to orbit. Shift + drag to pan. Scroll to zoom. Hover for a sample or click to select its shot. Dashes show rebound, dots show launch extrapolation. Axes are in metres.</figcaption>
+<p id="contactLegend"><span style="color:#ff9a70">Above table (+)</span> ·
+<span style="color:#70c3ff">Below table (−)</span> ·
+<span style="color:#b2e9aa">Within ±2 mm</span>. The gap starts on the tabletop. Labels show actual millimetres.</p>
+<output id="hover" aria-live="polite"></output>
+</figure>
+<div class="model-details">
+<details><summary>Shared calibration</summary><dl id="calibration"></dl></details>
+<details><summary id="geometryHeading">Robot geometry</summary><dl id="geometry"></dl>
+<p id="geometrySwitch" hidden>This fit uses the original pivot measurements.<br>
+<button id="useFittedGeometry" type="button">Switch to fitted pivot geometry</button></p>
+</details>
+<details id="shotPanel" hidden><summary id="shotName"></summary><dl id="details"></dl></details>
+</div>
+<a id="dataset">Label files</a> · <a id="inspection">Open 2D detections in a separate tab</a>
+<section id="inspectionSection" hidden>
+<div id="detectionsOverview"></div>
+<output id="inspectionStatus" aria-live="polite"></output>
+</section>
+</main>
+<output id="status" aria-live="polite"></output>
+<script type="module">
+const $=id=>document.getElementById(id);
+const canvas=$("scene"), ctx=canvas.getContext("2d");
+let overview, overviewImport;
+const defaultOverview="../ball-detection-paired-shadow-720p240/overview-joint-robot-table/";
+async function syncDetections(){
+  const shot=shotID();
+  $("inspectionSection").hidden=!shot;
+  $("jumpToDetections").hidden=!shot;
+  if(!shot)return;
+  if(!overview)try{
+    const component=new URL("overview-component.js",new URL(model.overviewUrl??defaultOverview,location.href));
+    overviewImport??=import(component.href);
+    const {openOverview}=await overviewImport;
+    overview??=openOverview($("detectionsOverview"),{integrated:true});
+    $("inspectionStatus").textContent="";
+  }catch(error){
+    overviewImport=null;
+    $("inspectionStatus").textContent="Could not open the detection overview ("+error.message+")";
+    return;
+  }
+  if(shotID())overview.setSelection(shotID(),$("fit").value);
+}
+$("jumpToDetections").onclick=event=>{
+  event.preventDefault();
+  $("inspectionSection").scrollIntoView({block:"start"});
+};
+const colorRamp=["#3a68c8","#43a9d8","#68d3bf","#f2c068","#f47b65"];
+const metrics={
+  phase:{label:"Flight phase", colors:["#72d6f7","#ffb365","#b6a5ee"]},
+  speed:{label:"Speed", unit:"m/s", index:3},
+  spin:{label:"Spin magnitude", unit:"rev/s", index:4},
+  height:{label:"Ball center above table plane",unit:"mm",index:5},
+  time:{label:"Time relative to impact",unit:"ms",index:6},
+  launchTime:{label:"Time since estimated launch",unit:"ms",index:10},
+  error:{label:"Nearest detection error",unit:"px",index:7},
+  audio:{label:"Predicted arrival minus recorded audio cue",unit:"ms",index:9},
+  friction:{label:"Fitted contact friction",unit:"",value:s=>s.impact.friction},
+  restitution:{label:"Normal speed ratio at bounce",unit:"",value:s=>s.impact.normalSpeedRatio},
+};
+for(const [key,mode] of Object.entries(metrics))$("metric").add(new Option(mode.label,key));
+const view={az:-.45, el:.63, zoom:1, x:0, y:0};
+const phaseLabels=["Incoming","Rebound","Extrapolated launch"];
+const lerp=(a,b,t)=>a+(b-a)*t;
+const num=(x,d=2)=>Number.isFinite(x)?x.toFixed(d):"—";
+const norm=v=>Math.hypot(...v);
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const unit=v=>{const n=norm(v)||1;return v.map(x=>x/n);};
+const add=(a,b)=>a.map((x,i)=>x+b[i]);
+const sub=(a,b)=>a.map((x,i)=>x-b[i]);
+const multiply=(v,s)=>v.map(x=>x*s);
+const range=(a,b)=>Array.from({length:b-a+1},(_,i)=>a+i);
+const params=new URLSearchParams(location.search);
+const oldReleaseFits=new Map([
+  ["tight-release-shared-bounce","estimated-robot-shared-bounce"],
+  ["tight-release-per-shot-bounce","estimated-robot-per-shot-bounce"]
+]);
+const fittedGeometryLabels=new Map([
+  ["estimated-robot-shared-bounce","Fitted robot geometry · 1 mm release · Shared bounce"],
+  ["estimated-robot-per-shot-bounce","Fitted robot geometry · 1 mm release · Per-shot bounce"]
+]);
+function fitFromLink(value){
+  if(value?.startsWith("historical-"))value=value.slice("historical-".length);
+  return oldReleaseFits.get(value)??value;
+}
+let model, modelRequest=0, projected=[], drawing=false, bounds=[0,1], target=[0,0,0], radius=1;
+let pointsUnderPointer=[], shotChoices=[];
+const shotID=()=>shotChoices[Number($("shot").value)-1]?.id??"";
+function metricValue(mode,shot,point){return mode.value?mode.value(shot):point[mode.index];}
+function activeShots(){
+  if(!model)return [];
+  return model.shots.filter(s=>(!$("split").value||s.split===$("split").value)
+    &&(!$("isolate").checked||!shotID()||s.id===shotID()));
+}
+function setBounds(){
+  const mode=metrics[$("metric").value];
+  const options=activeShots().flatMap(s=>[...s.incoming,...s.rebound,...($("launchExtension").checked?s.launchExtension:[])].map(p=>metricValue(mode,s,p)))
+     .filter(Number.isFinite).sort((a,b)=>a-b);
+  let lo=options.length?options[Math.floor((options.length-1)*.02)]:0;
+  let hi=options.length?options[Math.ceil((options.length-1)*.98)]:1;
+  if(hi<=lo)hi=lo+.05;
+  bounds=[lo,hi];
+  $("scaleMin").value=lo.toFixed(3);
+  $("scaleMax").value=hi.toFixed(3);
+  $("scaleMin").disabled=$("scaleMax").disabled=$("auto").disabled=mode===metrics.phase;
+  updateLegend();
+}
+function updateLegend(){
+  const mode=metrics[$("metric").value], scale=$("scale");
+  if(mode===metrics.phase){
+    scale.replaceChildren(...phaseLabels.map((label,i)=>{
+      const span=document.createElement("span");span.textContent=label;span.style.color=mode.colors[i];return span;
+    }));
+  }else{
+    const swatches=colorRamp.map(c=>{const node=document.createElement("i");node.style.background=c;return node;});
+    scale.replaceChildren(num(bounds[0],2),...swatches,num(bounds[1],2)+" "+mode.unit);
+  }
+}
+function shade(mode,shot,point,phase){
+  if(mode.colors)return mode.colors[phase];
+  const v=metricValue(mode,shot,point);
+  if(!Number.isFinite(v))return "#697584";
+  const q=Math.max(0,Math.min(.99999,(v-bounds[0])/(bounds[1]-bounds[0])))*(colorRamp.length-1);
+  const i=Math.floor(q),t=q-i;
+  const rgb=[1,3,5].map(k=>Math.round(lerp(parseInt(colorRamp[i].slice(k,k+2),16),parseInt(colorRamp[i+1].slice(k,k+2),16),t)));
+  return "rgb("+rgb.join(",")+")";
+}
+function position(p){return p.slice(0,3);}
+function toWorld(local){
+  return model.orientation.map((row,k)=>model.origin[k]+row.reduce((total,x,i)=>total+x*local[i],0));
+}
+function robotFrame(p){
+  const r=model.robot,a=r.yawDeg*Math.PI/180;
+  return toWorld([r.baseX+p[0]*Math.cos(a)-p[1]*Math.sin(a),r.baseY+p[0]*Math.sin(a)+p[1]*Math.cos(a),r.baseZ+p[2]]);
+}
+function project(p,w,h){
+  const [x,y,z]=sub(position(p),target);
+  const c=Math.cos(view.az),s=Math.sin(view.az),ce=Math.cos(view.el),se=Math.sin(view.el);
+  const across=c*x+s*y, depth=-s*x+c*y;
+  const scale=.83*Math.min(w,h)*view.zoom/radius;
+  return [w/2+view.x+scale*across,h/2+view.y+scale*(depth*se-z*ce),depth*ce+z*se];
+}
+function paint(){
+  drawing=false;
+  if(!model)return;
+  const w=canvas.clientWidth,h=canvas.clientHeight,dpr=window.devicePixelRatio||1;
+  if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){
+    canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);
+  }
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+  ctx.lineCap="round";
+  const P=p=>project(p,w,h);
+  const line=(a,b,color,width=1,dash=[])=>{
+    ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dash);ctx.stroke();ctx.setLineDash([]);
+  };
+  const dot=(p,color,r)=>{
+    ctx.beginPath();ctx.arc(p[0],p[1],r,0,2*Math.PI);ctx.fillStyle=color;ctx.fill();
+  };
+  const label=(p,text,color="#c5d3e4")=>{
+    ctx.font="12px system-ui";ctx.fillStyle=color;ctx.fillText(text,p[0]+7,p[1]-6);
+  };
+  const {length:L,width:W,netHeight:N}=model.table;
+  const T=(x,y,z=0)=>P(toWorld([x,y,z]));
+  if($("table").checked){
+    const corners=[[0,-W/2],[L,-W/2],[L,W/2],[0,W/2]].map(([x,y])=>T(x,y));
+    ctx.beginPath();corners.forEach((p,i)=>i?ctx.lineTo(...p.slice(0,2)):ctx.moveTo(...p.slice(0,2)));ctx.closePath();
+    ctx.fillStyle="#173044";ctx.fill();ctx.strokeStyle="#86a2b2";ctx.lineWidth=1.3;ctx.stroke();
+    for(const x of range(1,10).map(i=>i*.25))line(T(x,-W/2),T(x,W/2),"#25465a");
+    for(const y of [-.5,-.25,0,.25,.5])line(T(0,y),T(L,y),y===0?"#587d91":"#25465a");
+    line(T(L/2,-W/2,N),T(L/2,W/2,N),"#c2d2dd",1.4);
+    for(const y of [-W/2,W/2])line(T(L/2,y),T(L/2,y,N),"#92a9bb");
+    label(T(L,0),"Table +X","#8fcfff");label(T(0,W/2),"Table +Y","#8edaae");
+    line(T(L,W/2),T(L,W/2,.25),"#dea78b");label(T(L,W/2,.25),"+Z");
+  }
+  if($("fov").checked){
+    const ends=model.fovRays.map(ray=>P(multiply(ray,2.7)));
+    ctx.beginPath();
+    ends.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));
+    ctx.closePath();ctx.strokeStyle="#7899b38c";ctx.lineWidth=1;ctx.stroke();
+    for(let index=0;index<ends.length;index+=12)line(P([0,0,0]),ends[index],"#7899b360",1,[5,5]);
+    label(ends[0],"Camera field of view","#a6c2d8");
+  }
+  if($("phone").checked){
+    const p=P([0,0,0]);dot(p,"#bf9de7",4);label(p,"Phone camera","#bf9de7");
+  }
+  if($("robot").checked){
+    const g=model.geometry, size=[g.NOVA_LENGTH_M,g.NOVA_WIDTH_M,g.NOVA_HEIGHT_M];
+    const vertices=range(0,7).map(i=>P(robotFrame([(i&1)?size[0]:0,(i&2)?size[1]/2:-size[1]/2,(i&4)?size[2]:0])));
+    for(let i=0;i<8;i++)for(const bit of [1,2,4])if(!(i&bit))line(vertices[i],vertices[i|bit],"#a8d4a6",1,[4,3]);
+    label(vertices[4],"Robot envelope","#a8d4a6");
+    const choice=model.shots.find(s=>s.id===shotID());
+    if(choice){
+      const {joints,forward,spinAxis,aimDeg,elevationDeg}=choice.joints;
+      const yaw=joints[1], pitch=joints[2], wheel=joints[3];
+      const r=model.robot.yawDeg*Math.PI/180;
+      const angle=aimDeg*Math.PI/180, elevation=elevationDeg*Math.PI/180;
+      const axis=i=>model.orientation.map(row=>row[i]);
+      const planar=a=>add(multiply(axis(0),Math.cos(a)),multiply(axis(1),Math.sin(a)));
+      const arc=(pivot,vector,start,end,color)=>{
+        let last;
+        for(let i=0;i<=24;i++){
+          const next=P(add(pivot,vector(lerp(start,end,i/24))));
+          if(last)line(last,next,color,1.2);
+          last=next;
+        }
+        return last;
+      };
+      const wheelRadius=g.WHEEL_RADIUS_M??.0225;
+      const wheelWidth=g.WHEEL_WIDTH_M??.015;
+      const ballRadius=g.BALL_RADIUS_M??.020;
+      const fwd=unit(forward), axle=unit(spinAxis);
+      let up=unit(cross(fwd,axle));
+      if(up[2]<0)up=multiply(up,-1);
+      const wheelCenters=[add(wheel,multiply(up,wheelRadius+ballRadius)),
+                          sub(wheel,multiply(up,wheelRadius+ballRadius))];
+      const wheelRing=(center,radius)=>{
+        const points=[];
+        for(let i=0;i<=32;i++){
+          const a=i/32*2*Math.PI;
+          points.push(P(add(center,add(multiply(fwd,Math.cos(a)*radius),
+                                       multiply(up,Math.sin(a)*radius)))));
+        }
+        return points;
+      };
+      const wheelCircle=(center,radius,color,width)=>{
+        const points=wheelRing(center,radius);
+        for(let i=1;i<points.length;i++)line(points[i-1],points[i],color,width);
+      };
+      const wheelFill=(center,radius,color,alpha)=>{
+        const points=wheelRing(center,radius);
+        ctx.beginPath();
+        points.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));
+        ctx.closePath();ctx.globalAlpha=alpha;ctx.fillStyle=color;ctx.fill();ctx.globalAlpha=1;
+      };
+      for(const center of wheelCenters){
+        const outer=add(center,multiply(axle,wheelWidth/2));
+        const inner=sub(center,multiply(axle,wheelWidth/2));
+        wheelCircle(outer,wheelRadius,"#d8b26a",1.3);
+        wheelCircle(inner,wheelRadius,"#a9864d",1);
+        for(let i=0;i<8;i++){
+          const a=i/8*2*Math.PI;
+          const radial=add(multiply(fwd,Math.cos(a)*wheelRadius),
+                           multiply(up,Math.sin(a)*wheelRadius));
+          line(P(add(outer,radial)),P(add(inner,radial)),"#c9a86a",1);
+        }
+        line(P(add(outer,multiply(axle,.008))),P(sub(inner,multiply(axle,.008))),"#e2c78f",1.2);
+      }
+      wheelFill(wheel,ballRadius,"#e8f4ff",.28);
+      wheelCircle(wheel,ballRadius,"#e8f4ff",1.2);
+      label(P(add(wheelCenters[0],multiply(up,wheelRadius))),
+            "Wheels "+num(wheelRadius*2000,0)+" mm OD","#d8b26a");
+      for(let i=0;i<joints.length;i++){
+        dot(P(joints[i]),"#f7dc9e",3.4);
+        if(i)line(P(joints[i-1]),P(joints[i]),"#f7dc9e",2.4);
+      }
+      label(P(yaw),"Yaw pivot","#f7dc9e");label(P(pitch),"Pitch pivot","#f7dc9e");
+      label(P(wheel),"Ball exit between wheels","#f7dc9e");
+      const aimEnd=arc(yaw,a=>multiply(planar(a),.21),r,r+angle,"#80d8f6");
+      const pitchEnd=arc(pitch,a=>multiply(add(multiply(planar(r+angle),Math.cos(a)),
+                                               multiply(axis(2),Math.sin(a))),.29),0,elevation,"#f3a67f");
+      line(P(yaw),P(add(yaw,multiply(planar(r),.21))),"#80d8f6",1,[2,3]);
+      line(P(pitch),P(add(pitch,multiply(planar(r+angle),.29))),"#f3a67f",1,[2,3]);
+      label(aimEnd,"Aim "+num(aimDeg,1)+"°","#80d8f6");
+      label(pitchEnd,"Elevation "+num(elevationDeg,1)+"°","#f3a67f");
+      line(P(wheel),P(add(wheel,multiply(forward,.20))),"#e2edb9",1.5);
+      line(P(wheel),P(add(wheel,multiply(spinAxis,.12))),"#bf9de7",1.3,[3,2]);
+    }
+    const baseOrigin=P(robotFrame([0,0,0]));
+    if(model.placement){
+      const point=P(toWorld(model.placement.tablePointM));
+      dot(point,"#e2edb9",4);label(point,"Plug alignment on tabletop","#e2edb9");
+    }else{
+      dot(baseOrigin,"#e2edb9",3.5);label(baseOrigin,"Rear-base origin","#e2edb9");
+    }
+  }
+  const mode=metrics[$("metric").value], selected=shotID();
+  projected=[];pointsUnderPointer=[];
+  const visible=activeShots();
+  for(const shot of visible){
+    const emphasized=!selected||shot.id===selected;
+    for(const [phase,key] of ["incoming","rebound","launchExtension"].entries()){
+      if(!$(key).checked)continue;
+      const path=shot[key];
+      for(let i=1;i<path.length;i++){
+        const a=P(path[i-1]),b=P(path[i]);
+        projected.push({a,b,shot,point:path[i],phase,emphasized});
+      }
+    }
+  }
+  projected.sort((a,b)=>Number(a.emphasized)-Number(b.emphasized)||a.a[2]-b.a[2]);
+  for(const row of projected){
+    ctx.globalAlpha=row.emphasized?0.95:.20;
+    line(row.a,row.b,shade(mode,row.shot,row.point,row.phase),row.emphasized?(selected?2.5:1.5):1,row.phase===1?[4,2]:row.phase===2?[1,4]:[]);
+  }
+  ctx.globalAlpha=1;
+  const showContactError=$("contactError").checked;
+  $("contactLegend").hidden=!showContactError;
+  $("contactScale").disabled=!showContactError;
+  for(const shot of visible){
+    const chosen=shot.id===selected;
+    const a=P(shot.impact.centerPositionM);
+    if($("contact").checked){
+      dot(a,chosen?"#fff5d2":"#d9aa74",chosen?4:2.4);
+      pointsUnderPointer.push({p:a,shot,kind:"Ball center at impact"});
+      if(chosen)label(a,"Ball center");
+    }
+    if(showContactError){
+      const surface=shot.impact.surfacePositionM;
+      const error=shot.impact.signedRadiusCorrectedPlaneErrorM;
+      const mm=error*1000;
+      const color=Math.abs(mm)<=2?"#b2e9aa":mm>0?"#ff9a70":"#70c3ff";
+      const tablePoint=P(surface);
+      const tip=P(add(surface,multiply(model.plane.normalCameraGravity,error*Number($("contactScale").value))));
+      const reading=(mm>0?"+":"")+num(mm,1)+" mm";
+      ctx.globalAlpha=chosen||!selected?1:.33;
+      dot(tablePoint,color,2.2);
+      line(tablePoint,tip,color,chosen?2.5:1.65);
+      dot(tip,color,chosen?4:3);
+      ctx.globalAlpha=1;
+      pointsUnderPointer.push({p:tip,shot,kind:"Ball-to-table error "+reading});
+      if(chosen)label(tip,reading,color);
+    }
+    if($("robot").checked){
+      const a=P(shot.launch.state.positionM),b=P(shot.robotLaunch.positionM);
+      dot(a,"#88d79b",shot.id===selected?3:1.7);
+      pointsUnderPointer.push({p:a,shot,kind:"Estimated release"});
+      if(shot.id===selected){
+        dot(b,"#e1edbe",3);line(a,b,"#b8d9a0",1,[3,3]);
+        const v=shot.robotLaunch.velocityMps;
+        line(b,P(add(shot.robotLaunch.positionM,multiply(v,.025))),"#e1edbe",1.5);
+        label(a,"Estimated release");label(b,"Modeled ball exit");
+      }
+    }
+  }
+  const mismatches=visible.map(s=>s.launch.closestDistanceM*1000).filter(Number.isFinite).sort((a,b)=>a-b);
+  const summary=mismatches.length?
+    " · release mismatch median "+num(mismatches[mismatches.length>>1],1)+
+    " mm, max "+num(mismatches.at(-1),1)+" mm ("+
+    mismatches.filter(x=>x>10).length+" over 10 mm)":"";
+  $("status").textContent=visible.length+" of "+model.shots.length+" trajectories shown"+summary;
+}
+function redraw(){if(!drawing){drawing=true;requestAnimationFrame(paint);}}
+function pair(key,value){return [key,value];}
+function fillList(id,rows){
+  $(id).replaceChildren(...rows.flatMap(([k,v])=>["dt","dd"].map((tag,i)=>{
+    const item=document.createElement(tag);item.textContent=i?v:k;return item;
+  })));
+}
+function panels(updateInspection=true){
+  const r=model.robot, plane=model.plane, b=model.bounce, p=model.physics;
+  const placement=model.placement;
+  fillList("calibration",[
+    ...(placement?[pair("Feet support","On fitted tabletop"),
+      pair("Horizontal datum","Power plug projected to tabletop"),
+      pair("Table reference","Robot-side edge midpoint"),
+      pair("Connector offset",placement.usesRearBaseMidpointProxy?"Rear-base midpoint proxy":
+        placement.connectorLocalXYM.map(m=>num(m*1000,1)).join(" / ")+" mm")]:[]),
+    pair("Rear-base X / Y / Z (mm)",[r.baseX,r.baseY,r.baseZ].map(x=>num(x*1000,0)).join(" / ")),
+    pair("Base yaw",num(r.yawDeg)+"°"),
+    pair("Wheel exit position prior",num(model.launchPositionSigmaM*1000,0)+" mm"),
+    pair("Tabletop contact",model.contactPositionPriorLoss==="exact"?"Exact rigid contact":
+      num((model.contactPositionSigmaM??.012)*1000,1)+" mm · "+
+      (model.contactPositionPriorLoss==="quadratic"?"quadratic":"robust")),
+    pair("Speed gain / bias",num(r.speedGain,3)+" / "+num(r.speedBiasMps,3)+" m/s"),
+    pair("Elevation gain / bias",num(r.elevationGain,3)+" / "+num(r.elevationBiasDeg,2)+"°"),
+    pair("Aim gain",num(r.aimGain,3)),
+    pair("Spin gain / bias",num(r.spinGain,3)+" / "+num(r.spinBiasRps,2)+" rev/s"),
+    pair("Plane distance from camera",num(-1000*plane.surfaceOffsetM,0)+" mm"),
+    pair("Plane tilt from IMU horizontal",num(Math.acos(plane.normalCameraGravity[2])*180/Math.PI,2)+"°"),
+    pair("Shared restitution offset / friction",num(b.restitutionOffset,3)+" / "+num(b.friction,3)),
+    pair("Drag / Magnus scales",num(p.dragScale,3)+" / "+num(p.magnusScale,3)),
+    ...(p.magnusBreakpointBlendRadPerSec?[pair("Magnus breakpoint blend","±"+num(p.magnusBreakpointBlendRadPerSec,0)+" rad/s")]:[])
+  ]);
+  const g=model.geometry;
+  $("geometryHeading").textContent=model.fittedGeometry?"Fitted pivot geometry":"Fixed robot geometry";
+  $("geometrySwitch").hidden=model.fittedGeometry||![...$("fit").options].some(o=>o.value===fittedGeometryFit());
+  fillList("geometry",[
+    pair("Envelope L / W / H (mm)",[g.NOVA_LENGTH_M,g.NOVA_WIDTH_M,g.NOVA_HEIGHT_M].map(x=>num(x*1000,0)).join(" / ")),
+    pair("Rear base to yaw pivot",num(g.BASE_BACK_TO_YAW_PIVOT_M*1000,0)+" mm"),
+    pair("Yaw pivot height",num(g.YAW_PIVOT_HEIGHT_M*1000,0)+" mm"),
+    pair("Yaw pivot to pitch pivot",num(g.YAW_TO_PITCH_PIVOT_M*1000,0)+" mm"),
+    pair("Pitch pivot to wheels",num(g.PITCH_PIVOT_TO_WHEELS_M*1000,0)+" mm"),
+    pair("Wheel OD / width",num((g.WHEEL_RADIUS_M??.0225)*2000,0)+" / "+
+      num((g.WHEEL_WIDTH_M??.015)*1000,0)+" mm"),
+    pair("Ball radius",num((g.BALL_RADIUS_M??.020)*1000,0)+" mm")
+  ]);
+  const shot=model.shots.find(s=>s.id===shotID());
+  $("shotPanel").hidden=!shot;
+  $("dataset").href=model.dataset;
+  const page=new URL(model.overviewUrl??defaultOverview,location.href);
+  $("clearShot").disabled=!shot;
+  if(updateInspection)syncDetections();
+  if(shot){
+    page.searchParams.set("sessionFit",$("fit").value);
+    page.hash=shot.id;
+  }
+  $("inspection").href=page.href;
+  if(!shot)return;
+  $("shotName").textContent=shot.id+" · "+shot.split;
+  const a=shot.impact,c=shot.command,m=shot.metrics;
+  const wheelRadius=g.WHEEL_RADIUS_M??.0225;
+  const launchSpeed=norm(shot.launch.state.velocityMps);
+  const launchSpin=norm(shot.launch.state.spinRps);
+  const rawA=shot.wheelA,rawB=shot.wheelB;
+  const hasRaw=Number.isFinite(rawA)&&Number.isFinite(rawB);
+  const meanRaw=hasRaw?(rawA+rawB)/2:NaN;
+  const diffRaw=hasRaw?rawA-rawB:NaN;
+  const surfaceMean=meanRaw*2*Math.PI/60*wheelRadius;
+  const surfaceDiff=diffRaw*2*Math.PI/60*wheelRadius;
+  const impliedRadius=launchSpeed/(meanRaw*2*Math.PI/60);
+  const slip=launchSpeed/(meanRaw*2*Math.PI/60*wheelRadius);
+  const mismatch=Number.isFinite(shot.launch.closestDistanceM)?shot.launch.closestDistanceM*1000:NaN;
+  fillList("details",[
+    pair("Commanded speed / spin",num(c.speedMps)+" m/s / "+num(c.spinRps,1)+" rev/s"),
+    pair("Commanded elevation / aim",num(c.elevationDeg)+"° / "+num(c.aimDeg)+"°"),
+    pair("Fitted elevation / aim",num(shot.joints.elevationDeg)+"° / "+num(shot.joints.aimDeg)+"°"),
+    pair("Wheel A / B (raw RPM)",hasRaw?rawA+" / "+rawB:"—"),
+    pair("Wheel surface speed",hasRaw?num(surfaceMean)+" m/s (Δ "+num(surfaceDiff)+")":"—"),
+    pair("Ball exit speed / spin",num(launchSpeed)+" m/s / "+num(launchSpin,1)+" rev/s"),
+    pair("Implied wheel radius / slip",hasRaw?num(impliedRadius*1000,1)+" mm / "+num(slip,3):"—"),
+    pair("Impact speed / spin",num(a.incoming.speedMps)+" m/s / "+num(norm(a.incoming.spinRps),1)+" rev/s"),
+    pair("Impact angle to surface",num(a.incoming.angleToSurfaceDeg)+"°"),
+    pair("Fitted bounce time",num(a.eventVideoSeconds,6)+" s"),
+    pair("Friction / restitution offset",num(a.friction,3)+" / "+num(a.restitutionOffset,3)),
+    pair("Normal speed ratio",num(a.normalSpeedRatio,3)),
+    pair("Radius-corrected plane error",num(a.signedRadiusCorrectedPlaneErrorM*1000,1)+" mm"),
+    pair("Release mismatch",num(mismatch,1)+" mm"+(mismatch>10?" ⚠":"")),
+    ...(Number.isFinite(m.commandWeight)?[pair("Robot command residual multiplier",num(m.commandWeight,3)),
+      pair("Training RMS · full command / visual",num(m.commandTrainRmsPx,2)+" / "+num(m.visualTrainRmsPx,2)+" px")]:[]),
+    pair("Release height minus ball exit",num(1000*sub(shot.launch.state.positionM,shot.robotLaunch.positionM)
+         .reduce((sum,value,i)=>sum+value*plane.normalCameraGravity[i],0),1)+" mm"),
+    pair(m.frameHoldout===false ? "Fitted incoming / rebound RMS" : "Withheld incoming / rebound RMS",m.heldOutRmsAfterPx.map(x=>num(x)).join(" / ")+" px")
+  ]);
+}
+function selectShot(updateInspection=true){
+  if(!model)return;
+  const label=shotID()||"All shots";
+  $("shotNumber").textContent=label;
+  $("shot").setAttribute("aria-valuetext",label);
+  panels(updateInspection);setBounds();redraw();
+  if(!updateInspection)return;
+  const url=new URL(location.href);
+  const fit=$("fit").value;
+  url.searchParams.set("fit",fit);
+  url.searchParams.delete("comparison");
+  if(shotID())url.hash=shotID();else url.hash="";
+  history.replaceState(null,"",url);
+}
+function filterShots(keep=shotID()){
+  shotChoices=model.shots.filter(s=>!$("split").value||s.split===$("split").value);
+  $("shot").max=shotChoices.length;
+  $("shot").value=shotChoices.findIndex(s=>s.id===keep)+1;
+  selectShot();
+}
+async function loadModel(keep=shotID()){
+  const request=++modelRequest;
+  $("status").textContent="Loading fit…";
+  try{
+    const fit=$("fit").value;
+    const response=await fetch(fit+".json",{cache:"no-store"});
+    if(!response.ok)throw Error("HTTP "+response.status);
+    const loaded=await response.json();
+    if(fittedGeometryLabels.has(fit)&&(!loaded.fittedGeometry||loaded.launchPositionSigmaM!==.001)){
+      throw Error("The requested fitted 1 mm geometry is missing from "+fit);
+    }
+    if(request!==modelRequest)return;
+    model=loaded;
+    $("title").textContent=model.recordingName?`Joint trajectory comparison · ${model.recordingName}`:"Joint trajectory comparison";
+    const points=[toWorld([0,-model.table.width/2,0]),toWorld([model.table.length,model.table.width/2,0]),[0,0,0],
+      ...model.shots.flatMap(s=>[s.incoming[0],s.rebound.at(-1),s.launch.state.positionM])];
+    const box=range(0,2).map(k=>[Math.min(...points.map(p=>p[k])),Math.max(...points.map(p=>p[k]))]);
+    target=box.map(([lo,hi])=>(lo+hi)/2);
+    radius=Math.max(...box.map(([lo,hi])=>hi-lo),1);
+    filterShots(keep);
+  }catch(error){
+    if(request===modelRequest)$("status").textContent="Could not load trajectories ("+error.message+")";
+  }
+}
+function hit(x,y){
+  let result=null, best=10;
+  for(const row of projected){
+    const dx=row.b[0]-row.a[0],dy=row.b[1]-row.a[1];
+    const t=Math.max(0,Math.min(1,((x-row.a[0])*dx+(y-row.a[1])*dy)/(dx*dx+dy*dy||1)));
+    const distance=Math.hypot(x-row.a[0]-t*dx,y-row.a[1]-t*dy);
+    if(distance<best){best=distance;result=row;}
+  }
+  for(const item of pointsUnderPointer){
+    const d=Math.hypot(x-item.p[0],y-item.p[1]);
+    if(d<5&&d<=best+1){best=d;result=item;}
+  }
+  return result;
+}
+let drag=null;
+canvas.onpointerdown=e=>{
+  canvas.setPointerCapture(e.pointerId);
+  drag={x:e.offsetX,y:e.offsetY,distance:0};
+};
+canvas.onpointermove=e=>{
+  if(drag){
+    const dx=e.offsetX-drag.x,dy=e.offsetY-drag.y;drag.distance+=Math.hypot(dx,dy);
+    drag.x=e.offsetX;drag.y=e.offsetY;
+    if(e.shiftKey){view.x+=dx;view.y+=dy;}
+    else{view.az+=dx*.008;view.el=Math.min(1.57,Math.max(-1.2,view.el+dy*.008));}
+    redraw();return;
+  }
+  const nearest=hit(e.offsetX,e.offsetY);
+  if(!nearest){$("hover").textContent="";return;}
+  const {shot,point}=nearest;
+  $("hover").textContent=point?
+    shot.id+" · "+phaseLabels[nearest.phase]+" · "+num(point[6],1)+" ms from impact · frame "+(point[8]??"—")+
+    " · "+num(point[3])+" m/s · "+num(point[4],1)+" rev/s · "+num(point[5],1)+" mm above table · "+num(point[7])+" px detection error":
+    shot.id+" · "+nearest.kind;
+};
+canvas.onpointerup=e=>{
+  if(drag&&drag.distance<4){
+    const nearest=hit(e.offsetX,e.offsetY);
+    if(nearest){
+      $("shot").value=shotID()===nearest.shot.id?0:shotChoices.findIndex(s=>s.id===nearest.shot.id)+1;
+      selectShot();
+    }
+  }
+  drag=null;
+};
+canvas.onpointercancel=()=>{drag=null;};
+canvas.addEventListener("wheel",e=>{e.preventDefault();view.zoom=Math.max(.4,Math.min(10,view.zoom*Math.exp(-e.deltaY*.001)));redraw();},{passive:false});
+const setView=(az,el)=>{Object.assign(view,{az,el,zoom:1,x:0,y:0});redraw();};
+$("reset").onclick=()=>setView(-.45,.63);
+$("top").onclick=()=>setView(0,Math.PI/2);
+$("side").onclick=()=>setView(0,0);
+$("shot").oninput=()=>selectShot(false);
+$("shot").onchange=selectShot;
+$("clearShot").onclick=()=>{$("shot").value=0;selectShot();};
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&shotID())$("clearShot").click();
+});
+$("split").onchange=()=>{if(model)filterShots();};
+$("isolate").onchange=selectShot;
+$("fit").onchange=()=>loadModel();
+function fittedGeometryFit(){
+  return "estimated-robot-"+($("fit").value.endsWith("-per-shot-bounce")?"per-shot-bounce":"shared-bounce");
+}
+$("useFittedGeometry").onclick=()=>{
+  $("fit").value=fittedGeometryFit();
+  loadModel();
+};
+$("metric").onchange=$("auto").onclick=()=>{setBounds();redraw();};
+for(const name of ["incoming","rebound","contact","contactError","contactScale","table","robot","phone","fov"])$(name).onchange=redraw;
+$("launchExtension").onchange=()=>{setBounds();redraw();};
+for(const name of ["scaleMin","scaleMax"])$(name).onchange=()=>{
+  const a=$("scaleMin").valueAsNumber,b=$("scaleMax").valueAsNumber;
+  if(Number.isFinite(a)&&Number.isFinite(b)&&b>a){bounds=[a,b];updateLegend();redraw();}else setBounds();
+};
+new ResizeObserver(redraw).observe(canvas);
+try{
+  const response=await fetch("variants.json",{cache:"no-store"});
+  if(!response.ok)throw Error("HTTP "+response.status);
+  const variants=await response.json();
+  if(!document.documentElement.hasAttribute("data-drill-review")){
+    for(const [id,label] of fittedGeometryLabels)$("fit").add(new Option(label,id));
+  }
+  for(const {id,label} of variants){
+    if(!oldReleaseFits.has(id)&&!fittedGeometryLabels.has(id))$("fit").add(new Option(label,id));
+  }
+  const requestedFit=fitFromLink(params.get("fit"));
+  if(requestedFit){
+    if(![...$("fit").options].some(option=>option.value===requestedFit)){
+      throw Error("Requested fit is unavailable: "+requestedFit);
+    }
+    $("fit").value=requestedFit;
+  }
+  await loadModel(location.hash.slice(1));
+}catch(error){$("status").textContent="Could not load fit list ("+error.message+")";}
+</script>
+</html>

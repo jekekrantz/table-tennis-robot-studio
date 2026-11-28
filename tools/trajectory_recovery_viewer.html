@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trajectory seeded detection review</title>
+<style>
+:root{color-scheme:dark;background:#171a1e;color:#eef2f5;font:16px system-ui}
+body{max-width:1050px;margin:24px auto;padding:0 16px}
+.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+a{color:#a4d9ff}img{width:min(100%,840px);display:block;image-rendering:pixelated}
+.labels{width:min(100%,840px);display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
+output{display:block;margin:12px 0}
+</style>
+<h1>Trajectory seeded detection review</h1>
+<p><a id="overview">Back to shot overview</a></p>
+<div class="controls">
+<label>Shot <select id="shot"></select></label>
+<label>Status <select id="filter"><option value="">All attempts</option><option value="recovered">Recovered</option><option value="failed">Failed</option></select></label>
+<button id="prev" aria-label="Previous attempt">←</button>
+<label>Attempt <select id="attempt"></select></label>
+<button id="next" aria-label="Next attempt">→</button>
+</div>
+<output id="details" aria-live="polite"></output>
+<div id="review" hidden>
+<div class="labels"><span>Observed</span><span>Seed (yellow) and candidate (green)</span><span>Predicted image</span></div>
+<img id="sheet" alt="Observed, fitted, residual, and background patches">
+<div class="labels"><span>Observed minus background</span><span>Observed minus prediction</span><span>Corrected background</span></div>
+<p>Red and blue show positive and negative residuals. Colors reach full intensity at ±45 luminance units.</p>
+</div>
+<script type="module">
+const $=id=>document.getElementById(id);
+const shot=$("shot"), filter=$("filter"), attempt=$("attempt"), details=$("details");
+let report;
+try {
+  const response=await fetch("summary.json");
+  if(!response.ok)throw Error("HTTP "+response.status);
+  report=await response.json();
+} catch(error) {
+  details.textContent="Could not load recovery attempts ("+error.message+")";
+  throw error;
+}
+for(const name of Object.keys(report))shot.add(new Option(name,name));
+const [name,frame]=location.hash.slice(1).split("/");
+if(Object.hasOwn(report,name))shot.value=name;
+let visible=[];
+function draw(){
+  const row=visible[attempt.selectedIndex];
+  const early=location.pathname.includes("/pre-direct-detection-recovery-");
+  const extended=location.pathname.includes("/extended-rebound-");
+  const overview=early?"overview-pre-direct/?trajectory=recovery":
+    extended?"overview-extended-rebound/?trajectory=joint":"overview/?trajectory=joint";
+  $("overview").href="../ball-detection-paired-shadow-720p240/"+overview+"&recovery=all#"+shot.value;
+  $("review").hidden=!row?.image;
+  if(!row){
+    details.textContent="No attempts match this filter.";
+    return;
+  }
+  const kpi=row.metrics;
+  details.textContent=[
+    "Frame "+row.frame, row.status==="recovered"?"Recovered":"Failed",
+    row.trigger, row.reason,
+    row.previousErrorPx==null?null:"Previous center error "+row.previousErrorPx.toFixed(2)+" px",
+    row.fitErrorPx==null?null:"Fitted center error "+row.fitErrorPx.toFixed(2)+" px",
+    kpi?.validationPixels==null?null:"Validation loss reduction "+(100*kpi.improvementFraction).toFixed(1)+"% over "+kpi.validationPixels+" pixels"
+  ].filter(Boolean).join(" · ");
+  if(row.image)$("sheet").src=shot.value+"/"+row.image;
+  history.replaceState(null,"","#"+shot.value+"/"+row.frame);
+}
+function select(frameToShow){
+  visible=report[shot.value].filter(row=>!filter.value||row.status===filter.value);
+  attempt.replaceChildren(...visible.map(row=>new Option("Frame "+row.frame+" · "+row.status,row.frame)));
+  if(visible.some(row=>String(row.frame)===frameToShow))attempt.value=frameToShow;
+  draw();
+}
+function step(direction){
+  attempt.selectedIndex=Math.max(0,Math.min(visible.length-1,attempt.selectedIndex+direction));
+  draw();
+}
+shot.onchange=()=>select();
+filter.onchange=()=>select();
+attempt.onchange=draw;
+$("prev").onclick=()=>step(-1);
+$("next").onclick=()=>step(1);
+select(frame);
+</script>
+</html>

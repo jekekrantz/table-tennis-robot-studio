@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bounce intensity comparison</title>
+<style>
+:root { color-scheme: dark; font: 16px system-ui; background: #151719; color: #eceff1; }
+body { max-width: 1220px; margin: 24px auto; padding: 0 16px; }
+h1 { font-size: 1.4rem; } button, select { padding: .4rem .6rem; }
+.controls, .timeline { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.timeline { margin-top: 12px; } input[type=range] { flex: 1; min-width: 180px; }
+.panels { display: grid; grid-template-columns: repeat(auto-fit,minmax(230px,1fr)); gap: 8px; }
+figure { margin: 0; } img { width: 100%; display: block; }
+figcaption { padding: .45rem 0; font-size: .9rem; } #overview { max-width: 320px; }
+small { color: #bac0c4; } a { color: #9cd6ff; }
+.image-overlay { position: relative; } .image-overlay svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#timelinePlot { width: 100%; height: 94px; display: block; }
+</style>
+<h1>Bounce intensity comparison</h1>
+<div class="controls">
+  <label>Shot <select id="shot"></select></label>
+  <button id="prev" aria-label="Previous frame">←</button>
+  <button id="next" aria-label="Next frame">→</button>
+  <button id="imageTime">Image bounce</button>
+  <button id="audioTime">Audio bounce</button>
+</div>
+<div class="timeline"><label for="frame">Frame</label><input id="frame" type="range" min="0" step="1"><output id="status"></output></div>
+<svg id="timelinePlot" viewBox="0 0 1000 94" preserveAspectRatio="none" role="img" aria-label="Mean absolute intensity difference over time"></svg>
+<small id="ransacLegend" hidden>Cyan: RANSAC join time. </small><small>Crop mean absolute difference in gray levels. Pale line: corrected. Dashed line: uncorrected. Green: image bounce. Amber: audio bounce corrected for sound travel. White: selected frame.</small>
+<div class="panels">
+  <figure><figcaption>Observed intensity</figcaption><div class="image-overlay"><img id="observed" alt="Observed crop"><svg id="observedMark" viewBox="0 0 256 192" aria-hidden="true"></svg></div></figure>
+  <figure><figcaption>Expected background · tabletop illumination corrected</figcaption><img id="expected" alt="Expected background crop"></figure>
+  <figure><figcaption>Observed − expected · red brighter, blue darker · ±60</figcaption><div class="image-overlay"><img id="residual" alt="Signed intensity difference"><svg id="residualMark" viewBox="0 0 256 192" aria-hidden="true"></svg></div></figure>
+</div>
+<p><a id="signed">Download signed residual PNG</a> <small>16-bit values minus 255 give the difference. 65535 marks invalid background pixels.</small></p>
+<figure id="overview"><figcaption>Crop location in source footage</figcaption><img id="context" alt="Full frame with crop rectangle"></figure>
+<script>
+const data = __DATA__;
+const get = id => document.getElementById(id);
+const shot = get("shot"), slider = get("frame"), plot = get("timelinePlot");
+data.forEach((item,index) => shot.add(new Option(item.shot,index)));
+const current = () => data[Number(shot.value)];
+function display() {
+  const d = current(), f = d.frames[Number(slider.value)], base = d.shot + "/" + f.frame;
+  for (const label of ["observed","expected","residual"]) get(label).src = base + "-" + label + ".png";
+  const ball = f.detection;
+  const outline = ball ? `<ellipse cx="${ball.x}" cy="${ball.y}" rx="${(ball.alignedSilhouettePx?.[0] ?? ball.width)/2+2}" ry="${(ball.alignedSilhouettePx?.[1] ?? ball.height)/2+2}" fill="none" stroke="#7af6be" stroke-width="1.2" vector-effect="non-scaling-stroke"/>` : "";
+  get("observedMark").innerHTML = get("residualMark").innerHTML = outline;
+  get("signed").href = base + "-signed.png";
+  const dt = (f.seconds-d.imageBounceSeconds)*1000;
+  get("status").textContent = `#${f.frame} · ${dt.toFixed(1)} ms from image bounce · MAE ${f.rawMeanAbsoluteY?.toFixed(2) ?? "—"} → ${f.meanAbsoluteY?.toFixed(2) ?? "—"} · gain ${f.gain.toFixed(3)} · offset ${f.offsetY.toFixed(1)}`;
+  if ("detection" in f) get("status").textContent += ball ? " · ball detected" : " · no detection";
+  get("ransacLegend").hidden = !d.initializer;
+  if (d.initializer?.status !== undefined && d.initializer.status !== "initialized") get("status").textContent += " · " + d.initializer.status;
+  if (ball?.alignedDiameterPx != null) get("status").textContent += ` · fitted diameter ${ball.alignedDiameterPx.toFixed(1)} px`;
+  const first = d.frames[0].seconds, span = d.frames.at(-1).seconds-first;
+  const x = t => 12 + 976*(t-first)/span;
+  const scale = Math.max(1,...d.frames.flatMap(r=>[r.meanAbsoluteY ?? 0,r.rawMeanAbsoluteY ?? 0]));
+  const points = key => d.frames.map(r=>[x(r.seconds),78-60*(r[key] ?? 0)/scale].join(",")).join(" ");
+  const marker = (t,color) => t !== null && t >= first && t <= first+span
+    ? `<line x1="${x(t)}" x2="${x(t)}" y1="8" y2="80" stroke="${color}" stroke-width="2"/>` : "";
+  plot.innerHTML = `<polyline points="${points("rawMeanAbsoluteY")}" fill="none" stroke="#68717b" stroke-dasharray="5 4" stroke-width="2"/>
+    <polyline points="${points("meanAbsoluteY")}" fill="none" stroke="#c7d6e4" stroke-width="2"/>
+    ${marker(d.imageBounceSeconds,"#77d588")}${marker(d.audioBounceSeconds,"#ffbd68")}${marker(d.initializer?.bounceSeconds ?? null,"#65dbed")}${marker(f.seconds,"#ffffff")}
+    <text x="12" y="92" fill="#bac0c4" font-size="11">${((first-d.imageBounceSeconds)*1000).toFixed(0)} ms</text>
+    <text x="988" y="92" text-anchor="end" fill="#bac0c4" font-size="11">${((first+span-d.imageBounceSeconds)*1000).toFixed(0)} ms</text>`;
+  location.hash = d.shot + "/" + f.frame;
+}
+function jump(t) {
+  if (t == null) return;
+  slider.value = current().frames.reduce((best,r,i,a) =>
+    Math.abs(r.seconds-t) < Math.abs(a[best].seconds-t) ? i : best,0);
+  display();
+}
+function select(frame) {
+  const d = current();
+  slider.max = d.frames.length-1;
+  get("context").src = d.shot + "/overview.jpg";
+  get("audioTime").disabled = d.audioBounceSeconds == null;
+  const i = d.frames.findIndex(row=>row.frame===frame);
+  if (i>=0) { slider.value=i; display(); } else jump(d.imageBounceSeconds);
+}
+function move(delta) {
+  slider.value = Math.min(Number(slider.max),Math.max(0,Number(slider.value)+delta));
+  display();
+}
+slider.oninput = display;
+shot.onchange = () => select();
+get("prev").onclick = () => move(-1);
+get("next").onclick = () => move(1);
+get("imageTime").onclick = () => jump(current().imageBounceSeconds);
+get("audioTime").onclick = () => jump(current().audioBounceSeconds);
+document.onkeydown = event => {
+  if (["INPUT","SELECT"].includes(event.target.tagName)) return;
+  if (event.key === "ArrowLeft") move(-1);
+  if (event.key === "ArrowRight") move(1);
+};
+const [name,frame] = location.hash.slice(1).split("/");
+shot.value = Math.max(0,data.findIndex(item=>item.shot===name));
+select(Number(frame));
+</script>
+</html>

@@ -27,14 +27,14 @@ def predict_net_clearance(calibration,shot):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--serial',default='');parser.add_argument('--configuration',type=Path,required=True);parser.add_argument('--output',type=Path,required=True);parser.add_argument('--duration-ms',type=int,default=12000)
-    parser.add_argument('--speed-mps',type=float,default=5.84);parser.add_argument('--spin-rps',type=float,default=0);parser.add_argument('--elevation-deg',type=float,default=10.3);parser.add_argument('--allow-net-contact',action='store_true',help='Intentional collision diagnostic only');args=parser.parse_args()
+    parser.add_argument('--speed-mps',type=float,default=5.84);parser.add_argument('--spin-rps',type=float,default=0);parser.add_argument('--elevation-deg',type=float,default=10.3);parser.add_argument('--allow-net-contact',action='store_true',help='Intentional collision diagnostic only');parser.add_argument('--aim-deg',type=float,default=0);args=parser.parse_args()
     args.output.mkdir(parents=True,exist_ok=False);config=json.loads(args.configuration.read_text());tracking=config['tracking']
     c=Controller(ADB_DEFAULT,resolve_serial(ADB_DEFAULT,args.serial));c.connect();wait_for_automation(c);c.evaluate('NativeApp.enterShotAnalysisLandscape()')
     robot=c.evaluate('TableTennisRobotStudio.automation.connectRobot()')
     manifest={'schema':'single-tracking-shot/v1','configuration':config,'robotBefore':robot,'status':'preparing'}
     manifest['studioCalibration']=c.evaluate('TableTennisRobotStudio.getLibrary().calibration')
     manifest['developerSettings']=c.evaluate('JSON.parse(localStorage.getItem("table-tennis-robot-studio-developer-v1"))')
-    shot_spec={'speedMps':args.speed_mps,'spinRps':args.spin_rps,'elevationDeg':args.elevation_deg,'aimDeg':0}
+    shot_spec={'speedMps':args.speed_mps,'spinRps':args.spin_rps,'elevationDeg':args.elevation_deg,'aimDeg':args.aim_deg}
     manifest['shotPrediction']=predict_net_clearance(manifest['studioCalibration'],shot_spec)
     def save():
         (args.output/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
@@ -42,7 +42,7 @@ def main():
         manifest['status']='rejected-before-capture';save();raise RuntimeError('Nominal trajectory hits the net; choose a clear shot or explicitly allow a collision diagnostic')
     c.evaluate('globalThis.__singleTrackingShot=null;globalThis.__singleTrackingRequestedControls='+json.dumps(tracking))
     c.evaluate('globalThis.__singleTrackingRequestedShot='+json.dumps(shot_spec))
-    save();capture='single-tracking-'+str(time.time_ns());options={'operationId':capture,'captureId':capture,'cameraId':'0','width':tracking['width'],'height':tracking['height'],'fps':tracking['fps'],'highSpeed':True,'manual':True,'exposureTimeUs':tracking['exposureTimeNs']//1000,'iso':tracking['iso'],'focusDistanceDiopters':tracking['focusDistanceDiopters'],'captureAudio':True,'durationMs':args.duration_ms,'settleMs':1000}
+    save();capture='single-tracking-'+str(time.time_ns());options={'operationId':capture,'captureId':capture,'cameraId':'0','width':tracking['width'],'height':tracking['height'],'fps':tracking['fps'],'highSpeed':tracking['fps']>=120,'manual':tracking.get('manual',True),'exposureTimeUs':tracking.get('exposureTimeNs',0)//1000 or None,'iso':tracking.get('iso'),'focusDistanceDiopters':tracking.get('focusDistanceDiopters'),'captureAudio':True,'durationMs':args.duration_ms,'settleMs':1000}
     accepted=c.evaluate('TableTennisRobotStudio.automation.startCameraSweepCase('+json.dumps(options)+')');manifest['requestedCapture']=options;save()
     fired=False;recording_since=None;deadline=time.monotonic()+120
     try:
@@ -59,7 +59,8 @@ def main():
                       const S=TableTennisRobotStudio,robot=S.robot;
                       const native=JSON.parse(NativeApp.getNativeCameraState()),applied=native.appliedSettings,requested=globalThis.__singleTrackingRequestedControls;
                       if(!native.recording)throw Error('Camera is not recording');
-                      if(!applied||Math.abs(applied.exposureTimeNs-requested.exposureTimeNs)>Math.max(100000,requested.exposureTimeNs*.08)||Math.abs(applied.iso-requested.iso)>10||Math.abs(applied.focusDistanceDiopters-requested.focusDistanceDiopters)>.05||applied.frameDurationNs>1.05e9/requested.fps)throw Error('Recording controls do not match the requested shot profile');
+                      if(!applied||!(applied.exposureTimeNs>0)||applied.recordingSize?.width!==requested.width||applied.recordingSize?.height!==requested.height||!(applied.frameDurationNs>0)||applied.frameDurationNs>1.05e9/requested.fps)throw Error('Recording format or exposure did not match the requested profile');
+                      if(requested.manual!==false&&(Math.abs(applied.exposureTimeNs-requested.exposureTimeNs)>Math.max(100000,requested.exposureTimeNs*.08)||Math.abs(applied.iso-requested.iso)>10||Math.abs(applied.focusDistanceDiopters-requested.focusDistanceDiopters)>.05))throw Error('Recording controls do not match the requested shot profile');
                       if(!robot.connected||!robot.authenticated)throw Error('Robot is not connected');
                       const params=globalThis.__singleTrackingRequestedShot;
                       const plan=S.buildRobotExecutionPlan({shots:[{drillId:'__calibration__',nodeId:'__test_shot__',label:'Single-shot camera evaluation',params,skipRuntimeAdjustments:true,delayBefore:0}],warnings:[],trailingDelay:0});

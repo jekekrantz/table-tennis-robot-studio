@@ -1,0 +1,2176 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trajectory estimate review</title>
+<style>
+  :root{color-scheme:dark;--base:#12171b;--panel:#1a222a;--line:#35414a;--ink:#edf2f4;--muted:#aebbc2;--blue:#5ccdeb;--green:#73e99d;--yellow:#f5d273}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--base);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+  main{max-width:1540px;margin:auto;padding:24px clamp(14px,3vw,44px) 36px}
+  h1,h2,p{margin:0} h1{font-size:27px} h2{font-size:17px}
+  a{color:var(--blue);text-underline-offset:3px}
+  header,.controls,.links,.layers,.seek,.stage-nav{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+  header{justify-content:space-between;margin-bottom:20px}
+  .muted,small{color:var(--muted)}
+  .columns{display:grid;grid-template-columns:minmax(0,2.55fr) minmax(275px,1fr);gap:20px;align-items:start}
+  .controls,.stage-nav{margin:10px 0}
+  .controls label{display:flex;align-items:center;gap:8px} .controls label:first-child{flex:1;min-width:255px} .controls label:first-child select{width:100%}
+  select,button{font:inherit;padding:6px 9px;color:inherit;border:1px solid var(--line);background:var(--panel);border-radius:5px}
+  button:hover,select:hover{border-color:var(--blue)}
+  button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--blue)}
+  .viewport{position:relative;background:#0d1012;aspect-ratio:16/9;border:1px solid var(--line);overflow:hidden}
+  .viewport video,.viewport canvas,.viewport img{position:absolute;inset:0;width:100%;height:100%;display:block;transform-origin:0 0}
+  .viewport img{pointer-events:none}
+  .viewport img[hidden]{display:none}
+  .viewport.is-zoomed video{cursor:grab;touch-action:none}
+  .viewport canvas,.viewport svg{pointer-events:none}
+  .viewport svg{position:absolute;inset:0;width:100%;height:100%;transform-origin:0 0}
+  .control-group{border-bottom:1px solid var(--line);padding:7px 0}
+  .control-group summary{cursor:pointer;font-weight:600}
+  #shot-time{color:var(--muted);font-weight:400;margin-left:.5em}
+  aside #detection-inspector{margin-top:0}
+  .control-group .control-group{margin-left:12px;border:0}
+  .crop-stack{position:relative;width:min(100%,28rem);margin:.4rem 0}
+  .crop-stack .observed-crop{width:100%;margin:0}
+  .crop-stack .crop-lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  .detector-comparison{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .detector-comparison figure{margin:0}
+  .detector-comparison img{width:100%;height:auto;image-rendering:pixelated}
+  #ransac-effects{display:block;color:var(--muted);margin:3px 0}
+  .score-sum{display:block;margin:4px 0;font-variant-numeric:tabular-nums}
+  .diagnostic-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr));gap:12px;margin-top:12px}
+  .diagnostic-grid[hidden]{display:none}
+  .diagnostic-grid figure{margin:0}
+  .diagnostic-tile{position:relative;overflow:hidden;aspect-ratio:1;background:#171717}
+  .diagnostic-tile img{position:absolute;width:300%;max-width:none;image-rendering:pixelated}
+  #ransac-review .controls label:first-child{min-width:0}
+  #ransac-scoring .controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:5px 10px}
+  #ransac-scoring .controls label{display:flex;flex-direction:column;align-items:flex-start;gap:2px;font-size:.88rem}
+  #ransac-review #ransac-seeds button{font-size:.88rem;padding:3px 6px}
+  #covariance-control:not([hidden]){display:flex;flex-wrap:wrap;gap:6px 10px}
+  #ransac-scoring input[type=number],#covariance-scale{width:5.2em}
+  #detection-inspector img:not([hidden]){display:block;width:100%;height:auto;background:#171717}
+  #detection-inspector{margin-top:1rem}
+  .observed-crop{display:block;width:min(100%,28rem);height:auto;margin:.4rem 0;image-rendering:pixelated}
+  .observed-crop[hidden]{display:none}
+  .seek{margin-top:8px}.seek input{flex:1;min-width:120px}.seek output{font-variant-numeric:tabular-nums;color:var(--muted)}
+  .audio-lane{position:relative;height:22px;margin:7px 0 10px;background:#252831;border:1px solid #414b55;border-radius:3px;overflow:hidden;cursor:crosshair}
+  .audio-lane span{position:absolute;top:0;bottom:0;min-width:2px;background:#ec9bff}
+  .audio-lane .arrival{background:#aebbc2}
+  .audio-lane .playhead{background:#fff;min-width:1px}
+  .audio-lane:empty::after{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px solid #56616a}
+  #refinement{flex:1;min-width:100px}
+  .layers{padding:8px 0}.layers input{vertical-align:middle}.layers label{white-space:nowrap}
+  .green{color:var(--green)}.blue{color:var(--blue)}.yellow{color:var(--yellow)}
+  aside{border-left:1px solid var(--line);padding-left:18px}
+  .section{border-bottom:1px solid var(--line);padding:12px 0}
+  .section:first-child{padding-top:0}
+  .plot{width:100%;height:auto;display:block;margin:8px 0 3px;background:#10171b;border-radius:5px}
+  dl{display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin:8px 0 0;font-variant-numeric:tabular-nums}
+  dt{color:var(--muted)}dd{margin:0;text-align:right}
+  #status{color:var(--blue);margin-top:5px}
+  #error{color:#ffa7a1;margin-bottom:8px}
+  @media(max-width:890px){.columns{grid-template-columns:1fr}aside{border-left:0;padding-left:0}.plot{max-width:420px}}
+</style>
+<main>
+  <header>
+    <div><h1>Trajectory estimate review</h1><p class="muted" id="overview"></p></div>
+    <nav class="links" aria-label="Exports"><a href="shots.csv">Shot CSV</a><a href="robot-table.json">Robot and contact fit</a><a href="summary.json">Summary JSON</a></nav>
+  </header>
+  <p id="error" role="alert" hidden></p>
+  <div class="columns">
+    <section aria-label="Video and overlays">
+      <div class="controls">
+        <label>Recording <select id="recording"></select></label>
+        <label>Show <select id="shot-filter">
+          <option value="all">All shots</option><option value="missing">Failed shots / no tabletop fit</option>
+          <option value="no-bounce">3D flight without confirmed bounce</option>
+          <option value="edge">Short rebounds and edge predictions</option>
+          <option value="flight_only_scale_weak">Flight only</option><option value="image_track_only">2D track only</option>
+          <option value="no_track">No track</option>
+          <option value="misfire">Misfires</option>
+        </select></label>
+        <label>Shot <select id="shot"></select></label>
+        <button id="previous" type="button" aria-label="Previous shot">←</button>
+        <button id="next" type="button" aria-label="Next shot">→</button>
+        <button id="open-ransac" type="button" aria-controls="ransac-review" hidden>RANSAC controls</button>
+      </div>
+      <div class="viewport">
+        <video id="video" muted playsinline preload="metadata" aria-label="Full original drill recording"></video>
+        <img id="shot-frame-image" alt="Recorded shot frame" hidden>
+        <canvas id="overlay" width="1280" height="720" aria-label="Table calibration and ball tracking overlay"></canvas>
+        <svg id="ransac-overlay" viewBox="0 0 1280 720" aria-hidden="true"></svg>
+      </div>
+      <div class="audio-lane" id="audio-lane" role="slider" tabindex="0" aria-label="Audio impact candidate timeline"></div>
+      <section id="diagnostic-grid" class="diagnostic-grid" aria-label="Selected detection diagnostics" hidden></section>
+    </section>
+    <aside>
+      <details class="control-group" open>
+        <summary>Shot playback <output id="shot-time" for="shot-seek"></output></summary>
+        <div class="seek">
+          <button id="play" type="button">Play</button>
+          <label for="shot-seek">Shot frame</label>
+          <input type="range" id="shot-seek" min="0" max="0" step="1" value="0" disabled>
+        </div>
+      </details>
+      <details class="control-group">
+        <summary>Recording playback and zoom</summary>
+      <div class="seek">
+        <input type="range" id="seek" min="0" max="1" step="1" value="0" aria-label="Full recording frame">
+        <output id="time"></output>
+      </div>
+      <div class="stage-nav">
+        <button id="back" type="button">−1 frame</button>
+        <button id="forward" type="button">+1 frame</button>
+        <label>Speed <select id="speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1">1×</option></select></label>
+        <a id="audio" href="">Raw PCM audio</a>
+        <button id="reset-zoom" type="button" disabled>Reset zoom</button><output id="zoom-readout">1×</output>
+      </div>
+      </details>
+      <details class="control-group" open>
+        <summary>Refinement</summary>
+      <output id="refinement-label" aria-live="polite"></output>
+      <output id="refinement-seed"></output>
+      <div class="controls">
+        <button id="refinement-prev" type="button" aria-label="Previous refinement step" disabled>←</button>
+        <label>Refinement <input type="range" id="refinement" min="0" max="0" value="0" step="1" disabled></label>
+        <button id="refinement-next" type="button" aria-label="Next refinement step" disabled>→</button>
+        <button id="refinement-final" type="button" disabled>Final</button>
+      </div>
+      </details>
+      <details class="control-group" id="detection-inspector" hidden>
+        <summary id="detection-heading">Detection diagnostics</summary>
+        <div class="controls">
+          <button id="inspect-previous" type="button">Previous detection</button>
+          <button id="inspect-next" type="button">Next detection</button>
+          <button id="inspect-close" type="button">Close</button>
+        </div>
+        <p id="detection-message" class="muted" role="status"></p>
+        <div id="detection-group-controls" hidden>
+          <label>Candidate <select id="detection-candidate"></select></label>
+          <p id="detection-candidate-detail"></p>
+        </div>
+        <details id="detection-ransac-score" open hidden>
+          <summary>Detection’s RANSAC score</summary>
+          <p id="detection-ransac-status"></p>
+          <dl id="detection-ransac-terms"></dl>
+        </details>
+        <details id="detection-refinement-score" open hidden>
+          <summary>Detection’s refinement score</summary>
+          <p id="detection-refinement-status"></p>
+          <dl id="detection-refinement-terms"></dl>
+        </details>
+        <div class="crop-stack">
+          <img id="observed-trajectory" class="observed-crop" alt="Observed detection frame" hidden>
+          <canvas id="observed-trajectory-lines" class="crop-lines" aria-hidden="true" hidden></canvas>
+        </div>
+        <p id="observed-trajectory-note" class="muted"></p>
+        <details id="detector-trial" hidden>
+          <summary>Contour and overhead lighting trial</summary>
+          <label><input id="trial-outline" type="checkbox" checked> Show trial outline in observed crop</label>
+          <p id="detector-trial-metrics"></p>
+          <div class="detector-comparison">
+            <figure><img id="detector-saved" alt="Saved detector prediction"><figcaption>Saved model</figcaption></figure>
+            <figure><img id="detector-overhead" alt="Overhead-light detector prediction"><figcaption>Overhead light and measured motion</figcaption></figure>
+          </div>
+        </details>
+        <details id="model-details">
+          <summary>Background, evidence and model residuals</summary>
+          <div id="diagnostic-options" class="layers"></div>
+          <small>Red is brighter than the prediction. Blue is darker.</small>
+        </details>
+      </details>
+      <details class="control-group" id="overlay-controls">
+        <summary>Overlays</summary>
+      <div class="layers">
+        <label class="yellow"><input id="table" type="checkbox" checked> Table and net</label>
+        <label class="green" title="These are the existing per-frame linked detections, shown only as a comparison layer."><input id="detections" type="checkbox" checked> Linked observations (reference)</label>
+        <label id="proposal-layer-control" title="Shows unlinked signed detector proposals across the whole shot while paused, or near the playhead during playback."><input id="detector-proposals" type="checkbox" checked> Unlinked detector proposals</label>
+        <label><input id="refinement-matches" type="checkbox"> Refinement match rings</label>
+        <label id="refinement-match-size-control" hidden>Ring radius (px)
+          <input id="refinement-match-size" type="number" min="2" max="20" step="1" value="5">
+        </label>
+        <label class="blue"><input id="fit" type="checkbox" checked> Refined trajectory</label>
+        <label class="blue"><input id="rebound-extension" type="checkbox" checked> Supported rebound extension</label>
+        <label><input id="audio-overlay" type="checkbox" checked> Audio impact candidates on trajectory</label>
+        <label title="When paused, show the selected overlay layers across the whole shot. Otherwise show the frames near the playhead."><input id="trail" type="checkbox" checked> Whole shot when paused</label>
+        <label id="ransac-layer-control" hidden><input id="ransac-visible" type="checkbox" checked> RANSAC trajectories</label>
+        <label id="ransac-detection-layer-control" hidden><input id="ransac-observations" type="checkbox" checked> RANSAC detections and seed samples</label>
+        <label id="group-layer-control" hidden><input id="detection-groups" type="checkbox" checked> Detection groups</label>
+        <span id="covariance-control" title="2D uncertainty of the current detection’s center" hidden>
+          <label><input id="ransac-covariance" type="checkbox"> Show center covariance ellipse</label>
+          <label>Scale (σ) <input id="covariance-scale" type="number" min=".5" max="20" step=".5" value="3"></label>
+        </span>
+      </div>
+      <small id="proposal-legend" class="muted" hidden></small>
+      <details class="control-group" id="fit-versions-control" hidden>
+        <summary>Refinement fit versions</summary><p>Checked fits follow the slider at the same fraction of their saved steps. Final-only fits stay fixed.</p><div id="fit-versions" class="layers"></div>
+      </details>
+      <details class="control-group" id="ransac-versions-control" hidden>
+        <summary>RANSAC versions</summary><div id="ransac-versions" class="layers"></div>
+      </details>
+      <details class="control-group">
+        <summary>Detection colors and residuals</summary>
+      <div class="controls">
+        <label>Color detections by <select id="detection-color">
+          <option value="support">Fit support</option>
+          <option value="refinement-score" disabled>Detections refinement score</option>
+          <option value="residual">Reprojection error</option>
+          <option value="time">Time after shot event</option>
+          <option value="weight" disabled>Robust weight</option>
+        </select></label>
+        <label id="residual-scale-control" hidden>Residual scale max (px) <input id="residual-scale" type="number" min="0.1" step="0.1" placeholder="Auto"></label>
+        <label><input type="checkbox" id="residual-vectors"> Residual lines</label>
+        <label><input type="checkbox" id="hide-unmatched"> Hide detections outside fit</label>
+        <label><input type="checkbox" id="show-rejected"> Rejected shadows</label>
+        <label id="gate-control" hidden><input type="checkbox" id="show-gate"> Outlier threshold</label>
+      </div>
+      <small id="fit-legend" class="muted"></small>
+      </details>
+      </details>
+      <details id="ransac-review" class="control-group" hidden>
+        <summary>RANSAC hypotheses</summary>
+        <div class="controls">
+          <label>Experiment <select id="ransac-variant"></select></label>
+        </div>
+        <output id="ransac-label" aria-live="polite"></output>
+        <output id="ransac-score-sum" class="score-sum" aria-live="polite"></output>
+        <details class="control-group">
+          <summary>Score breakdown</summary>
+          <dl id="ransac-score-breakdown"></dl>
+          <small>Image votes sum one match per frame. Size weight changes their residual and can move a detection outside the gate. The audio contribution is Audio vote × the strongest clock- and travel-time-adjusted impact support.</small>
+        </details>
+        <details class="control-group" id="shared-lighting-details" hidden>
+          <summary>Shared lighting</summary>
+          <dl id="shared-lighting-values"></dl>
+        </details>
+        <div class="seek">
+          <button id="ransac-prev" aria-label="Higher scoring hypothesis">←</button>
+          <input id="ransac-rank" type="range" min="0" max="0" step="1" aria-label="RANSAC rank">
+          <button id="ransac-next" aria-label="Lower scoring hypothesis">→</button>
+          <button id="ransac-impact" type="button">Impact frame</button>
+        </div>
+        <details class="control-group">
+          <summary>Sampled frames</summary>
+          <div id="ransac-seeds" class="controls"></div>
+          <p id="ransac-sampling"></p>
+        </details>
+        <small>Orange trajectory · Magenta retained seed samples · Red × rejected samples · Green detection votes (brighter is higher)</small>
+        <details id="ransac-scoring" class="control-group">
+          <summary>Scoring parameters</summary>
+          <div class="controls">
+            <label>Center error <select id="ransac-metric"><option value="pixel">Pixels</option><option value="covariance">Covariance-weighted</option></select></label>
+            <label>Noise scale <input id="ransac-sigma" type="number" min=".25" max="50" step=".25" value="4"></label>
+            <label>Inlier gate (σ) <input id="ransac-gate" type="number" min="1" max="12" step=".25" value="3"></label>
+            <label>Max quality share <input id="ransac-quality" type="number" min="0" max=".95" step=".05" value=".5"></label>
+            <label>Audio vote <input id="ransac-audio" type="number" min="0" max="100" step=".5" value="4"></label>
+            <label>Size weight <input id="ransac-size" type="number" min="0" max="2" step=".1" value="1"></label>
+            <label id="lighting-weight-control" hidden>Lighting vote <input id="ransac-lighting" type="number" min="0" max="2" step=".05" value=".35"></label>
+          </div>
+          <output id="ransac-effects" aria-live="polite"></output>
+          <small>Size weight adds diameter disagreement to the score. Edits rerank the existing trajectories and recolor detection votes.</small>
+        </details>
+        <output id="ransac-frame-score"></output>
+      </details>
+      <details class="control-group" id="hover-preview">
+        <summary id="hover-heading">Detection preview</summary>
+        <div class="crop-stack">
+          <img id="hover-crop" class="observed-crop" alt="Observed ball detection" hidden>
+          <canvas id="hover-crop-lines" class="crop-lines" aria-hidden="true" hidden></canvas>
+        </div>
+        <p id="hover-note" class="muted">Hover over a detection in the video.</p>
+      </details>
+      <details class="control-group"><summary id="shot-title">Shot</summary><p id="status"></p><dl id="shot-details"></dl></details>
+      <details class="control-group" id="fit-diagnostic" hidden><summary>Fit diagnostics</summary><p id="fit-reason"></p>
+        <dl id="fit-evidence"></dl><div id="candidate-frames" class="controls"></div>
+        <small id="candidate-legend" hidden style="color:#ff9d78">Orange rings mark potential tabletop contacts.</small></details>
+      <details class="control-group"><summary>Table view</summary>
+        <canvas class="plot" id="plan" width="525" height="300" aria-label="Top-down trajectory in metres from the robot end"></canvas>
+        <small>0–2.74 m from the robot end. Dashed line is the net. Cross marks the inferred wheel exit when available.</small>
+      </details>
+      <details class="control-group"><summary>Recording details</summary><dl id="run-details"></dl></details>
+    </aside>
+  </div>
+</main>
+<script src="review-data.js"></script>
+<script>
+"use strict";
+const review = window.drillReview;
+const query=new URLSearchParams(location.search);
+const el = id => document.getElementById(id);
+const video = el("video");
+const viewport = video.parentElement;
+const overlay = el("overlay").getContext("2d");
+const plan = el("plan").getContext("2d");
+const green = "#73e99d", blue = "#5ccdeb", yellow = "#f5d273";
+const status = {
+  table_bounce:"3D flight with a supported table bounce",
+  table_bounce_short_rebound:"Table bounce supported by a short rebound",
+  table_contact_predicted:"Predicted tabletop contact near or outside the image edge",
+  flight_only_scale_weak:"3D flight with silhouette-based scale",
+  image_track_only:"2D image track",
+  no_track:"No supported image track",
+  misfire:"Misfire · no ball launched"
+};
+let run, shotIndex = 0, frame = 0, generation = 0;
+let shotFrameRange = null;
+let request = null;
+let selectable=[], pendingSeek, loadingRun=false;
+let frameFocusShot=null, frameFocusDetection=null, lastFocusedFrame=null, hasSeenReviewFrame=false, hasAutoZoomedToDetection=false;
+let inspectedFrame=null;
+let inspectionCrop=null, inspectionSequence=0;
+let inspectionCandidate=null, diagnosticRequest=0, diagnosticSheet=null, diagnosticPending=null;
+const selectedDiagnosticPanels = new Set(["Predicted background","Observed minus background","Observed minus ball prediction"]);
+let hoverCrop=null, hoverFrame=null, hoverTimer=null, hoverSequence=0;
+let stages=[], extraStages=[], selectedStage=null, displayedShot=null, stageSequence=0, stageLoading=false;
+let ransacData=null, ransacRanked=[], ransacSequence=0, ransacDetections=new Map(), ransacHeld=new Set();
+let jumpToRansac=query.get("panel")==="ransac";
+const zoom = {scale:1,x:0,y:0};
+let pan = null, suppressClick = false;
+const initialDetectionZoom=3;
+function applyZoomTransform() {
+  const bounds = overlay.canvas.getBoundingClientRect();
+  zoom.x = position(zoom.x, bounds.width*(1-zoom.scale), 0);
+  zoom.y = position(zoom.y, bounds.height*(1-zoom.scale), 0);
+  const matrix = `translate(${zoom.x}px,${zoom.y}px) scale(${zoom.scale})`;
+  for (const node of [video,el("shot-frame-image"),el("ransac-overlay")]) node.style.transform = matrix;
+  viewport.classList.toggle("is-zoomed", zoom.scale>1);
+  el("reset-zoom").disabled = zoom.scale===1;
+  el("zoom-readout").value = number(zoom.scale,1)+"×";
+}
+function updateZoom() {
+  applyZoomTransform();
+  draw();
+}
+viewport.addEventListener("wheel",event=>{
+  if (event.ctrlKey) return;
+  event.preventDefault();
+  const bounds = video.getBoundingClientRect();
+  const scale = position(zoom.scale*Math.exp(-Math.sign(event.deltaY)*.18),1,10);
+  zoom.x += (event.clientX-bounds.left)*(1-scale/zoom.scale);
+  zoom.y += (event.clientY-bounds.top)*(1-scale/zoom.scale);
+  zoom.scale = scale;
+  updateZoom();
+},{passive:false});
+video.addEventListener("pointerdown",event=>{
+  suppressClick = false;
+  if (zoom.scale<=1 || event.button!==0) return;
+  pan = {id:event.pointerId, x:event.clientX, y:event.clientY, left:zoom.x, top:zoom.y};
+  video.setPointerCapture(event.pointerId);
+});
+video.addEventListener("pointermove",event=>{
+  if (!pan || event.pointerId!==pan.id) return;
+  const dx=event.clientX-pan.x,dy=event.clientY-pan.y;
+  if (Math.hypot(dx,dy)>4) suppressClick=true;
+  if (suppressClick) {
+    zoom.x=pan.left+dx;
+    zoom.y=pan.top+dy;
+    updateZoom();
+  }
+});
+video.addEventListener("lostpointercapture",()=>{pan=null;});
+el("reset-zoom").onclick=()=>{
+  Object.assign(zoom,{scale:1,x:0,y:0});
+  updateZoom();
+};
+window.addEventListener("resize",updateZoom);
+new ResizeObserver(updateZoom).observe(viewport);
+
+const fitVersions=new Map(), ransacVersions=new Map(), ransacLeaders=new Map();
+const jointFitColor="#f6cf65";
+const trajectoryWidth=2.7;
+const ransacColors=["#ffab6b","#f48ac6","#f5ec7d","#9dbcff","#ed7959","#a5dc68","#e7acff"];
+
+function versionCheck(container,name,color,checked,onChange) {
+  const label=document.createElement("label");
+  const input=document.createElement("input");
+  input.type="checkbox";
+  input.checked=checked;
+  input.onchange=()=>onChange(input.checked);
+  label.style.color=color;
+  label.append(input," "+name);
+  container.append(label);
+}
+
+function isJointRefinement(stage) {
+  return stage.kind==="joint-iteration" || stage.label==="Joint robot and table fit";
+}
+
+function prepareFitVersions() {
+  fitVersions.clear();
+  const jointSteps=extraStages.filter(isJointRefinement);
+  const joint=jointSteps.at(-1);
+  const box=el("fit-versions");
+  box.replaceChildren();
+  el("fit-versions-control").hidden=!joint;
+  if (!joint) return;
+  const version={steps:jointSteps,color:jointFitColor,visible:false};
+  fitVersions.set(joint.label,version);
+  const steps=jointSteps.length>1 ? `${jointSteps.length} saved steps` : "final only";
+  versionCheck(box,`${joint.label} · ${steps}`,version.color,version.visible,
+               shown=>{version.visible=shown;draw();});
+}
+
+function prepareRansacVersions() {
+  ransacVersions.clear();
+  ransacLeaders.clear();
+  const box=el("ransac-versions");
+  box.replaceChildren();
+  el("ransac-versions-control").hidden=false;
+  Object.keys(ransacData.variants).forEach((name,i)=>{
+    const version={color:ransacColors[i%ransacColors.length],visible:name===el("ransac-variant").value};
+    ransacVersions.set(name,version);
+    versionCheck(box,name,version.color,version.visible,shown=>{
+      version.visible=shown;
+      if(shown && name!==el("ransac-variant").value && !ransacLeaders.has(name)) {
+        ransacLeaders.set(name,scoreRansacVersions(name,false)[0]?.candidate);
+      }
+      draw();
+    });
+  });
+}
+
+function refinementIndex(length) {
+  const slider=el("refinement");
+  return Number(slider.max) ? Math.round(Number(slider.value)/Number(slider.max)*(length-1)) : length-1;
+}
+
+function updateRefinement(shot, reset=false) {
+  const passes = extraStages.filter(stage=>!isJointRefinement(stage));
+  const fitted = shot.fit.length ? [{label:"Saved trajectory",path:shot.fit,world:shot.world,
+                                    displayPath:shot.displayPath,
+                                    observationCount:shot.fit.length, detectionRefinement:shot.detectionRefinement,
+                                    reboundEndReason:shot.reboundEndReason,
+                                    residualTailTrim:shot.residualStableTailTrim?.rounds?.at(-1) ??
+                                      (shot.residualStableTailTrim?.applied===false
+                                        ? {applied:false} : null)}] : [];
+  stages = [...passes, ...fitted];
+  const slider = el("refinement");
+  slider.max = Math.max(0, stages.length-1, ...Array.from(fitVersions.values(), v=>v.steps.length-1));
+  if (reset) slider.value = query.get("stage")==="seed" ? 0 : slider.max;
+  slider.disabled = Number(slider.max)===0;
+  el("refinement-final").disabled = slider.disabled;
+  el("refinement-prev").disabled = slider.disabled || Number(slider.value)===0;
+  el("refinement-next").disabled = slider.disabled || Number(slider.value)===Number(slider.max);
+  const index = refinementIndex(stages.length);
+  selectedStage = stages[index] ?? null;
+  el("refinement-label").textContent = selectedStage?.label ??
+    (stageLoading ? "Loading saved refinement…" : "No fitted trajectory");
+  if (stages.length>1)
+    el("refinement-label").textContent = `${index+1} / ${stages.length} · ` + el("refinement-label").textContent;
+  if(selectedStage?.rmsPx!=null)
+    el("refinement-label").textContent += ` · ${number(selectedStage.rmsPx)} px RMS`;
+  if(selectedStage?.inliers!=null)
+    el("refinement-label").textContent += ` · ${selectedStage.inliers} inliers`;
+  if(selectedStage?.observationCount!=null)
+    el("refinement-label").textContent += ` · ${selectedStage.observationCount} observations`;
+  const tailTrim=selectedStage?.residualTailTrim;
+  if(tailTrim?.applied===false)
+    el("refinement-label").textContent += " · no persistent residual rise";
+  else if(tailTrim?.lastStableFrame!=null)
+    el("refinement-label").textContent +=
+      ` · residual rise at ${tailTrim.triggerFrame}, kept through ${tailTrim.lastStableFrame}`+
+      ` · threshold ${number(tailTrim.thresholdPx,2)} px`+
+      (tailTrim.fitRmsBeforePx!=null&&tailTrim.fitRmsAfterPx!=null
+        ? ` · RMS ${number(tailTrim.fitRmsBeforePx,2)} → ${number(tailTrim.fitRmsAfterPx,2)} px` : "");
+  const available = selectedStage?.gatePx > 0;
+  el("gate-control").hidden = !available;
+  const colors = el("detection-color");
+  colors.querySelector('[value="weight"]').disabled = !(selectedStage?.sigmaPx > 0);
+  colors.querySelector('[value="refinement-score"]').disabled = !selectedStage?.detectionRefinement;
+  if (colors.selectedOptions[0].disabled) colors.value = "support";
+  if (inspectedFrame!=null) updateDetectionGroup(inspectedFrame);
+}
+
+async function loadRefinement(shot) {
+  const requestId = ++stageSequence;
+  const token = run.run.split("-")[2];
+  extraStages = [];
+  prepareFitVersions();
+  stageLoading = true;
+  updateRefinement(shot,true);
+  try {
+    const response = await fetch(`refinement/${token}/${shot.number}.json`,{cache:"no-store"});
+    if (!response.ok) return;
+    const data = await response.json();
+    if (requestId === stageSequence && Array.isArray(data)) extraStages = data.filter(stage=>stage.kind!=="incoming-experiment");
+  } catch {
+    // Static reviews still support inspecting their saved trajectory.
+  } finally {
+    if (requestId === stageSequence) {
+      stageLoading = false;
+      prepareFitVersions();
+      updateRefinement(shot,true);
+      draw();
+    }
+  }
+}
+async function loadRansac(shot) {
+  const sequence = ++ransacSequence;
+  ransacData = null;
+  el("refinement-seed").textContent="";
+  ransacRanked = [];
+  ransacVersions.clear();
+  ransacLeaders.clear();
+  el("ransac-versions-control").hidden=true;
+  ransacDetections.clear();
+  ransacHeld.clear();
+  el("ransac-review").hidden = true;
+  el("ransac-layer-control").hidden = true;
+  el("ransac-detection-layer-control").hidden = true;
+  el("covariance-control").hidden = true;
+  el("group-layer-control").hidden = true;
+  el("open-ransac").hidden = !shot.ransacReview;
+  if (!shot.ransacReview) return;
+  try {
+    const response = await fetch(`${shot.ransacReview}?v=${encodeURIComponent(run.recorded||run.run)}`,
+                                 {cache:"no-store"});
+    if (!response.ok) throw Error("RANSAC trace unavailable");
+    const data = await response.json();
+    if (sequence!==ransacSequence) return;
+    ransacData = data;
+    ransacDetections = new Map(data.detections.map(d=>[d.frame,d]));
+    ransacHeld = new Set(data.heldOutFrames);
+    el("ransac-variant").replaceChildren(...Object.keys(data.variants).map(name=>new Option(name,name)));
+    let requestedVariant=query.get("variant") ?? shot.ransacInitialization?.variant;
+    if (!requestedVariant && data.variants["Shared lighting + spin"]) {
+      const spin=scoreRansacVersions("Shared lighting + spin",false)[0];
+      const baseline=scoreRansacVersions("Shared lighting",false)[0];
+      requestedVariant=spin?.supported && (!baseline?.supported || spin.score>=baseline.score)
+        ? "Shared lighting + spin" : "Shared lighting";
+    }
+    if (Object.hasOwn(data.variants,requestedVariant)) el("ransac-variant").value=requestedVariant;
+    for (const [key,value] of Object.entries(data.defaults)) el("ransac-"+key).value = value;
+    setRansacVariantDefaults();
+    prepareRansacVersions();
+    el("ransac-review").hidden = false;
+    el("ransac-layer-control").hidden = false;
+    el("ransac-detection-layer-control").hidden = false;
+    el("covariance-control").hidden = false;
+    el("group-layer-control").hidden = !data.detections.some(d=>d.alternatives?.length);
+    rankRansac();
+    if (inspectedFrame!=null) showDetectorTrial(shot,inspectedFrame);
+    if (inspectedFrame!=null) updateDetectionGroup(inspectedFrame);
+    if (diagnosticSheet) updateDiagnosticOptions();
+    if (jumpToRansac) {
+      jumpToRansac = false;
+      openRansacPanel();
+    }
+  } catch {
+    if (sequence!==ransacSequence) return;
+    el("error").textContent = "RANSAC trace unavailable.";
+    el("error").hidden = false;
+  }
+}
+function openRansacPanel() {
+  if (!ransacData) {
+    jumpToRansac = true;
+    return;
+  }
+  el("ransac-review").open = true;
+  el("ransac-scoring").open = true;
+  el("ransac-versions-control").open = true;
+  el("overlay-controls").open = true;
+  el("ransac-review").scrollIntoView({block:"nearest"});
+  el("ransac-variant").focus({preventScroll:true});
+}
+function setRansacVariantDefaults() {
+  const variant = el("ransac-variant").value;
+  const weighted = /covariance|Combined|Grouped|Shared/.test(variant);
+  el("ransac-metric").value = weighted ? "covariance" : "pixel";
+  el("ransac-size").value = weighted ? ransacData.defaults.size : 0;
+  el("ransac-audio").value = /Audio|Combined|Grouped|Shared/.test(variant) ? ransacData.defaults.audio : 0;
+  el("lighting-weight-control").hidden = !variant.startsWith("Shared lighting");
+}
+function scoreRansacVersions(variant, live=true) {
+  const usesCovariance = live ? el("ransac-metric").value==="covariance" : /covariance|Combined|Grouped|Shared/.test(variant);
+  const read = key=>{
+    if (!live) return ransacData.defaults[key];
+    const control = el("ransac-"+key);
+    return control.validity.valid && Number.isFinite(control.valueAsNumber)
+      ? control.valueAsNumber : ransacData.defaults[key];
+  };
+  const sigma=read("sigma"), threshold=read("gate")*sigma, share=read("quality");
+  const size=live || usesCovariance ? read("size") : 0;
+  const audio=live || /Audio|Combined|Grouped|Shared/.test(variant) ? read("audio") : 0;
+  const light = variant.startsWith("Shared lighting") ? read("lighting") ?? ransacData.lighting.maxBonusPerDetection : 0;
+  const [plateau,tail] = ransacData.weightShape;
+  // The exported full error combines center and conditional diameter.
+  // Convert only the diameter term back to pixels for pixel-mode scoring.
+  const detectionScores = new Map();
+  for (const [frame,detection] of ransacDetections) {
+    detectionScores.set(frame,[detection,...(detection.alternatives??[])].map(({score,covariance:c})=>{
+      const a=c[0][0], b=c[0][1], d=c[1][1], u=c[0][2], v=c[1][2];
+      return {
+        sizeVariance:Math.max(.01,c[2][2]-(d*u*u-2*b*u*v+a*v*v)/(a*d-b*b)),
+        quality:Math.log1p(position(score,0,8000)/100)/Math.log(81)*share/(1-share),
+      };
+    }));
+  }
+  const robust = error=>error<threshold
+    ? Math.exp(-Math.SQRT2*Math.max(0,error/sigma-plateau)/tail) : 0;
+  return ransacData.variants[variant].map(candidate=>{
+    const votes = new Map();
+    let imageBase=0, qualityBonus=0, lightingBonus=0, sizeEffect=0, used=0, alternativesWon=0;
+    let before=0, after=0, heldSse=0, tested=0;
+    for (const [frame,u,v,x,y,z,px,xy,full,alternatives=[]] of candidate.samples) {
+      let best = null, centerOnly = 0;
+      const detections = [[px,xy,full],...alternatives];
+      const compared = detections.length>1 ? [] : null;
+      for (let slot=0;slot<detections.length;slot++) {
+        const [pixel,normalized,joint] = detections[slot];
+        const {sizeVariance,quality} = detectionScores.get(frame)[slot];
+        const center = usesCovariance ? normalized : pixel;
+        const diameter = Math.max(0,joint*joint-normalized*normalized)*(usesCovariance ? 1 : sizeVariance);
+        const error = Math.sqrt(center*center+size*diameter);
+        const scoringError=candidate.centerGate
+          ? Math.hypot(pixel,Math.min(.25*Math.sqrt(size*Math.max(0,joint*joint-normalized*normalized)),sigma))
+          : error;
+        const base = candidate.centerGate
+          ? pixel<threshold ? Math.exp(-Math.SQRT2*Math.max(0,scoringError/sigma-plateau)/tail) : 0
+          : robust(error);
+        const qualityVote=base*quality;
+        const agreement = candidate.lightingVotes?.[frame]?.[slot] ?? 0;
+        const lightVote = base*light*agreement, vote=base+qualityVote+lightVote;
+        centerOnly = Math.max(centerOnly,robust(center)*(1+quality+light*agreement));
+        const result={vote,px:pixel,error:scoringError,inlier:base>0,base,qualityVote,lightVote,slot,diameterResidual:Math.sqrt(diameter)};
+        if (compared) compared.push(result);
+        if (!best || vote>best.vote || (vote===best.vote && error<best.error)) best=result;
+      }
+      votes.set(frame,compared ? {...best,compared} : best);
+      if (ransacHeld.has(frame)) {
+        // Use the same primary reference for each experiment's holdout.
+        heldSse+=px*px;
+        tested++;
+      } else {
+        sizeEffect += best.vote-centerOnly;
+        if (!best.inlier) continue;
+        imageBase+=best.base;
+        qualityBonus+=best.qualityVote;
+        lightingBonus+=best.lightVote;
+        alternativesWon+=best.slot>0;
+        used++;
+        if (frame<candidate.firstReboundFrame) before++; else after++;
+      }
+    }
+    const audioBonus=audio*candidate.audioSupport;
+    return {candidate,votes,threshold,usesCovariance,score:imageBase+qualityBonus+audioBonus+lightingBonus,used,alternativesWon,
+            imageBase,qualityBonus,audioBonus,lightingBonus,sizeEffect,
+            supported:Math.min(before,after)>=5,heldRms:tested?Math.sqrt(heldSse/tested):null};
+  }).sort((a,b)=>Number(b.supported)-Number(a.supported)||b.score-a.score||a.candidate.id-b.candidate.id);
+}
+
+function rankRansac(edited=false) {
+  if (!ransacData) return;
+  const previous = currentRansac(), oldLeader = ransacRanked[0];
+  const variant = el("ransac-variant").value;
+  ransacRanked=scoreRansacVersions(variant);
+  for (const [name,v] of ransacVersions) {
+    if (name!==variant && v.visible && !ransacLeaders.has(name))
+      ransacLeaders.set(name,scoreRansacVersions(name,false)[0]?.candidate);
+  }
+  el("ransac-rank").max = Math.max(0,ransacRanked.length-1);
+  const previousRank = edited && previous && previous!==oldLeader
+    ? ransacRanked.findIndex(row=>row.candidate.id===previous.candidate.id) : 0;
+  el("ransac-rank").value = Math.max(0,previousRank);
+  const current = currentRansac();
+  if (current && previous && edited) {
+    const same = ransacRanked.find(row=>row.candidate.id===previous.candidate.id);
+    const signed = value=>`${value>=0?"+":""}${number(value)}`;
+    const leaderChanged = oldLeader?.candidate.id!==ransacRanked[0]?.candidate.id;
+    el("ransac-effects").textContent = (same
+      ? `Sample ${same.candidate.id}: ${signed(same.score-previous.score)} score · ${signed(same.used-previous.used)} inliers. ` : "")+
+      (leaderChanged ? `New leader: sample ${ransacRanked[0].candidate.id}.` : "Top-ranked sample stayed the same.");
+  } else {
+    el("ransac-effects").textContent = "";
+  }
+  showRansac();
+}
+function currentRansac() {return ransacRanked[Number(el("ransac-rank").value)];}
+function showRansac() {
+  const result = currentRansac();
+  if (!result) return;
+  const {candidate,score,used,supported,heldRms} = result;
+  const seed=displayedShot?.ransacInitialization;
+  const variant=el("ransac-variant").value;
+  el("refinement-seed").textContent=seed
+    ? `Refinement seed: ${seed.variant} · sample ${seed.sample}`+
+      (variant===seed.variant && candidate.id===seed.sample ? "" : " · differs from inspected hypothesis")
+    : "";
+  const rank = Number(el("ransac-rank").value);
+  el("ransac-prev").disabled = rank===0;
+  el("ransac-next").disabled = rank===ransacRanked.length-1;
+  el("ransac-label").textContent = `${rank+1} / ${ransacRanked.length} · sample ${candidate.id} · ${candidate.source} seed · score ${number(score)} · ${used} inliers`+
+    (heldRms==null ? "" : ` · ${number(heldRms)} px withheld RMS`) +
+    (supported ? "" : " · insufficient two-sided support") +
+    (candidate.spinRps ? ` · spin ${number(Math.hypot(...candidate.spinRps))} rev/s` : "") +
+    (candidate.passes.length ? ` · ${candidate.passes.filter(p=>p.accepted).length} accepted refits` : "");
+  el("ransac-score-sum").textContent = `Image ${number(result.imageBase)} + quality ${number(result.qualityBonus)} + audio ${number(result.audioBonus)}`+
+    (result.lightingBonus ? ` + lighting ${number(result.lightingBonus)}` : "")+` · total ${number(score)}`;
+  text("ransac-score-breakdown",[
+    ["Image support",number(result.imageBase)],
+    ["Detection quality bonus",number(result.qualityBonus)],
+    ["Audio timing support",number(candidate.audioSupport,3)],
+    ["Audio bonus",number(result.audioBonus)],
+    ...(candidate.lightingCoefficients ? [["Lighting bonus",number(result.lightingBonus)]] : []),
+    ["Total",number(result.score)],
+    ...(candidate.tableBounce ? [
+      ["Fitted restitution",number(candidate.effectiveRestitution,3)],
+      ["Fitted friction",number(candidate.tableBounce.friction,3)],
+      ["Rebound vertical speed",`${number(candidate.reboundVelocityMps[2],2)} m/s`],
+    ] : []),
+    ["Change from size weight",number(result.sizeEffect)],
+    ["Alternative detections selected",String(result.alternativesWon)],
+  ]);
+  el("shared-lighting-details").hidden = !candidate.lightingCoefficients;
+  if (candidate.lightingCoefficients) text("shared-lighting-values",[
+    ...ransacData.lighting.terms.map((term,i)=>[term,number(candidate.lightingCoefficients[i],1)]),
+    ["Fitting frames",String(candidate.sharedLightTrainingFrames)],
+    ["Withheld normalized RMS",candidate.sharedLightHeldRms==null?"—":number(candidate.sharedLightHeldRms)],
+  ]);
+  const sampling = ransacData.sampling;
+  if (sampling?.sampler === "prosac") {
+    const offsets=sampling.visualContactOffsetsMs??[];
+    const step=offsets.length>1?number(offsets[1]-offsets[0]):0;
+    const extent=offsets.length?Math.max(...offsets.map(Math.abs)):0;
+    el("ransac-sampling").textContent =
+      `Stratified PROSAC · ${sampling.drawsPerImpactTime} draws per ordinary time · `+
+      `${sampling.visualContactCandidateDraws.toLocaleString()} draws across visual reversal times `+
+      `(${sampling.contactTimeDrawsPerOffset.toLocaleString()} per offset, ±${number(extent)} ms at ${number(step)} ms steps). `+
+      `Samples are stratified before/after impact and progressively include lower-confidence frames.`+
+      (sampling.localLinking ? ` Local links support ${sampling.localLinking.supportedCandidateCount.toLocaleString()} / `+
+        `${sampling.localLinking.candidateCount.toLocaleString()} proposals; the median link score is `+
+        `${number(sampling.localLinking.medianSupport,2)} and only changes sampling probability.` : "")+
+      (sampling.audioImpactPrior?.available ? ` Audio prior: ${sampling.audioImpactPrior.candidateCount} candidate(s), `+
+        `${number(sampling.audioImpactPrior.timingSigmaMs,1)} ms timing sigma, sound-delay corrected.` : "");
+  } else {
+    el("ransac-sampling").textContent = sampling
+      ? `${sampling.drawsPerImpactTime} draws per impact time. ${sampling.nearBestVisualDraws} of `+
+        `${sampling.attempted.visual.toLocaleString()} visual draws reached 95% of the best visual score.` : "";
+  }
+  el("ransac-seeds").replaceChildren(...candidate.seedFrames.map(frame=>{
+    const button=document.createElement("button");
+    button.type="button";
+    button.textContent=`Sample frame ${frame}`;
+    button.onclick=()=>{video.pause();seekTo(frame);};
+    return button;
+  }),...(candidate.rejectedSeedSamples??[]).map(sample=>{
+    const button=document.createElement("button");
+    button.type="button";
+    button.textContent=`Rejected sample frame ${sample.frame} · ${sample.reason}`;
+    button.title=sample.centerResidualPx==null?"No supported trajectory point":
+      `${sample.centerResidualPx} px from the refined hypothesis`;
+    button.onclick=()=>{video.pause();seekTo(sample.frame);};
+    return button;
+  }));
+  if (inspectedFrame!=null) updateDetectionGroup(inspectedFrame);
+  draw();
+}
+function inspectDetection(frame,scroll=false,candidate=null){
+  const shot=run.shots[shotIndex];
+  const index=shot.detections.findIndex(row=>row[0]===frame);
+  if(index<0)return;
+  inspectedFrame=frame;
+  inspectionCandidate=candidate;
+  el("detection-inspector").hidden=false;
+  el("detection-inspector").open=true;
+  el("detection-heading").textContent=`Detection · shot ${shot.number} · frame ${frame}`;
+  showDetectorTrial(shot,frame);
+  updateDetectionGroup(frame);
+  el("detection-message").textContent="Loading frame diagnostics…";
+  el("inspect-previous").disabled=index===0;
+  el("inspect-next").disabled=index===shot.detections.length-1;
+  const token=run.run.split("-")[2];
+  loadObservedCrop(token,shot.number,frame);
+  clearDiagnosticPanels();
+  diagnosticPending=`inspection/${token}/${shot.number}/${frame}.png`;
+  if (el("model-details").open) loadModelDetails();
+  else el("detection-message").textContent="";
+  if(scroll)el("detection-inspector").scrollIntoView({block:"nearest"});
+}
+function updateRefinementScore(frame) {
+  const panel=el("detection-refinement-score");
+  const diagnostics=selectedStage?.detectionRefinement;
+  panel.hidden=!diagnostics;
+  if (!diagnostics) return;
+  const record=diagnostics.rows[frame];
+  const vote=currentRansac()?.votes.get(frame);
+  const slot=inspectionCandidate ?? vote?.slot ?? 0;
+  const [status,chosen,scores,association]=record ?? [];
+  const terms=scores?.[slot];
+  const reason=!record ? "This step has no valid projection for the frame."
+    : diagnostics.seed ? (status===1 && chosen===slot ? "Accepted by the saved RANSAC seed." : "Outside the saved RANSAC support.")
+    : chosen!==slot && (status===1 || association===2) ? "Refinement selected a different candidate in this frame."
+    : status===1 ? "Used to fit this refinement step."
+    : status===2 ? "Withheld from optimization."
+    : status===3 ? "Supported rebound extension. This frame was evaluated after fitting."
+    : association===1 ? "No candidate passed the reassociation gate before this solve."
+    : association===2 ? "Matched during reassociation, then excluded from the fitted support."
+    : association===0 ? "Outside this reassociation pass’s search window."
+    : "Outside the support fitted at this step.";
+  el("detection-refinement-status").textContent=reason;
+  const initial=stages[0]?.detectionRefinement?.rows[frame];
+  const selectedIndex=stages.indexOf(selectedStage);
+  const firstExcluded=initial?.[0]===1 && status!==1 && selectedIndex>0
+    ? stages.slice(1,selectedIndex+1).find(step=>{
+      const row=step.detectionRefinement?.rows[frame];
+      return row && row[0]!==1;
+    }) : null;
+  text("detection-refinement-terms",[
+    ["Inspected RANSAC hypothesis",!vote ? "Unscored" : vote.inlier && vote.slot===slot ? "Inlier" : "Outlier or different candidate"],
+    ...(firstExcluded ? [["First excluded step",firstExcluded.label]] : []),
+    ...(terms ? [
+      ["Center residual",number(terms[0])+" px"],
+      ["Covariance-normalized center + diameter residual",number(terms[1])+" σ"],
+      ["Diagnostic fit score at this step",number(terms[2],3)],
+      ...(diagnostics.gate==null ? [] : [["Reassociation gate",number(diagnostics.gate)+" "+(diagnostics.gateUnit ?? "σ")]]),
+    ] : []),
+    ...(status===0 && frame>(displayedShot?.ransacInitialization?.impactFrame ?? Infinity) && selectedStage?.reboundEndReason ? [["Rebound stopping rule",selectedStage.reboundEndReason]] : []),
+  ]);
+}
+function updateDetectionGroup(frame) {
+  updateRefinementScore(frame);
+  const primary = ransacDetections.get(frame);
+  el("detection-ransac-score").hidden = !primary || !currentRansac();
+  if (primary && currentRansac()) {
+    const ranked = currentRansac(), match = ranked.votes.get(frame);
+    const slot = inspectionCandidate ?? match?.slot ?? 0;
+    const score = (match?.compared ?? (match ? [match] : []))[slot];
+    const counted = score?.inlier && match.slot===slot && !ransacHeld.has(frame);
+    el("detection-ransac-status").textContent = !match ? "The hypothesis does not cover this frame."
+      : !score ? "This experiment did not score this candidate."
+      : !score.inlier ? "Outside the inlier gate."
+      : match.slot!==slot ? "Another candidate earned the frame’s vote."
+      : ransacHeld.has(frame) ? "Withheld for evaluation." : "This candidate earned the frame’s vote.";
+    text("detection-ransac-terms",[
+      ["Added to hypothesis total",number(counted ? score.vote : 0)],
+      ...(score ? [
+        ["Detection fit",number(score.base)],
+        ["Detection quality bonus",number(score.qualityVote)],
+        ["Lighting bonus",number(score.lightVote)],
+        ...(!counted && score.vote>0 ? [["Vote before frame selection",number(score.vote)]] : []),
+        ["Center residual",number(score.px)+" px"],
+        ["Diameter residual",number(score.diameterResidual)+(ranked.usesCovariance?" σ":" px")],
+        ...(ranked.candidate.centerGate ? [
+          ["Center gate",number(ranked.threshold)+" px"],
+          ["Scoring residual with bounded diameter",number(score.error)+" px"],
+        ] : [["Scoring residual / gate",number(score.error)+" / "+number(ranked.threshold)+(ranked.usesCovariance?" σ":" px")]]),
+      ] : []),
+    ]);
+  }
+  const group = primary?.alternatives?.length ? [primary,...primary.alternatives] : [];
+  el("detection-group-controls").hidden = !group.length;
+  if (!group.length) return;
+  const vote = currentRansac()?.votes.get(frame);
+  const winner = vote?.inlier ? vote.slot : null;
+  const candidates = vote?.compared ?? (vote ? [vote] : []);
+  el("detection-candidate").replaceChildren(...group.map((d,i)=>new Option(
+    `${i+1} · ${d.source}${i===winner ? ransacHeld.has(frame) ? " · best withheld match" : " · RANSAC choice"
+      : candidates[i] ? candidates[i].inlier ? "" : " · outside gate" : " · unscored"}`,String(i))));
+  const slot = position(inspectionCandidate??winner??0,0,group.length-1);
+  el("detection-candidate").value=slot;
+  const selected=group[slot];
+  const compared = candidates[slot];
+  const status = compared ? ""
+    : vote ? "This experiment did not score this candidate." : "This hypothesis did not cover the frame.";
+  el("detection-candidate-detail").textContent=`Center (${number(selected.x)}, ${number(selected.y)}) px · diameter ${number(selected.diameter)} px · detector score ${number(selected.score,1)}. `+status;
+}
+el("detection-candidate").onchange=()=>{
+  inspectionCandidate=Number(el("detection-candidate").value);
+  updateDetectionGroup(inspectedFrame);
+  drawObservedCrop();
+};
+function showDetectorTrial(shot,frame) {
+  const trial = ransacData?.detectorTrials?.[frame];
+  el("detector-trial").hidden = !trial?.outline;
+  if (!trial?.outline) return;
+  const root = new URL(shot.ransacReview,document.baseURI);
+  el("detector-saved").src = new URL(trial.savedImage,root);
+  el("detector-overhead").src = new URL(trial.overheadImage,root);
+  el("detector-trial-metrics").textContent = `Blur length ${number(trial.original.blur,1)} → ${number(trial.model.blur,1)} px; mean absolute luminance residual ${number(trial.maskedMae[0],1)} → ${number(trial.maskedMae[1],1)}.`;
+  drawObservedCrop();
+}
+el("trial-outline").onchange=()=>drawObservedCrop();
+function clearDiagnosticPanels() {
+  diagnosticRequest++;
+  diagnosticPending=null;
+  if (diagnosticSheet) URL.revokeObjectURL(diagnosticSheet.url);
+  diagnosticSheet=null;
+  el("diagnostic-grid").replaceChildren();
+  el("diagnostic-options").replaceChildren();
+}
+function paintDiagnosticPanels() {
+  if (!diagnosticSheet) return;
+  const figures=[];
+  for (const [index,label] of diagnosticSheet.labels.entries()) {
+    if (!selectedDiagnosticPanels.has(label)) continue;
+    const figure=document.createElement("figure");
+    const caption=document.createElement("figcaption");
+    caption.textContent=label;
+    const tile=document.createElement("div");
+    tile.className="diagnostic-tile";
+    const img=new Image();
+    img.src=diagnosticSheet.url;
+    img.alt=label;
+    img.style.left=`${-(index%3)*100}%`;
+    img.style.top=`${-(Math.floor(index/3)*345+25)/3.2}%`;
+    tile.append(img);
+    figure.append(caption,tile);
+    figures.push(figure);
+  }
+  const shared=sharedLightPanel();
+  if (shared && selectedDiagnosticPanels.has(shared.label)) {
+    const figure=document.createElement("figure");
+    const caption=document.createElement("figcaption");
+    caption.textContent=shared.label;
+    const image=new Image();
+    image.className="observed-crop";
+    image.src=shared.url;
+    image.alt=shared.label;
+    figure.append(caption,image);
+    figures.push(figure);
+  }
+  el("diagnostic-grid").replaceChildren(...figures);
+  setDiagnosticVisibility();
+}
+function setDiagnosticVisibility() {
+  el("diagnostic-grid").hidden = !el("model-details").open || !el("detection-inspector").open;
+}
+function sharedLightPanel() {
+  const fit=ransacData?.detectorTrials?.[inspectedFrame]?.shared;
+  const shot=run?.shots[shotIndex];
+  if (!fit?.image || !shot?.ransacReview) return null;
+  return {label:"Shared-light prediction",url:new URL(fit.image,new URL(shot.ransacReview,document.baseURI))};
+}
+function updateDiagnosticOptions() {
+  const labels=[...diagnosticSheet.labels];
+  const shared=sharedLightPanel();
+  if (shared) labels.push(shared.label);
+  el("diagnostic-options").replaceChildren(...labels.map(label=>{
+    const row=document.createElement("label"), box=document.createElement("input");
+    box.type="checkbox";
+    box.checked=selectedDiagnosticPanels.has(label);
+    box.onchange=()=>{
+      if (box.checked) selectedDiagnosticPanels.add(label); else selectedDiagnosticPanels.delete(label);
+      paintDiagnosticPanels();
+    };
+    row.append(box," "+label);
+    return row;
+  }));
+  paintDiagnosticPanels();
+}
+async function loadModelDetails() {
+  if (!diagnosticPending) return;
+  const request=++diagnosticRequest, path=diagnosticPending;
+  diagnosticPending=null;
+  try {
+    const response=await fetch(path);
+    if (!response.ok) throw Error("Diagnostic images unavailable.");
+    const blob=await response.blob();
+    const header=response.headers.get("X-Panel-Labels");
+    let labels=header ? JSON.parse(header) : null;
+    if (!labels) {
+      // Existing servers return the same sheet without panel metadata.
+      const bitmap=await createImageBitmap(blob);
+      const probe=document.createElement("canvas");
+      probe.width=bitmap.width;probe.height=bitmap.height;
+      const ctx=probe.getContext("2d");
+      ctx.drawImage(bitmap,0,0);
+      let count=Math.floor(bitmap.height/345)*3;
+      bitmap.close();
+      while (count>0) {
+        const i=count-1;
+        const data=ctx.getImageData((i%3)*320+90,Math.floor(i/3)*345+4,140,18).data;
+        if (data.some((value,j)=>j%4!==3 && value!==23)) break;
+        count--;
+      }
+      const base=["Observed luminance","Predicted background","Observed minus background"];
+      const evidence=["Bright and dark proposal lobes","Noise-normalized residual","Ball evidence","Smoothed ball evidence"];
+      const model=["Rendered detector fit + background","Observed minus ball prediction"];
+      labels=count>=8 ? [...base,...(count>=9 ? model : []),...evidence,
+                         "Curved light trial","Observed minus curved light trial"].slice(0,count)
+                       : [...base,...(count>=7 ? model : []),"Temporal residual","Initial proposal mask",
+                          "No saved direct ball fit"].slice(0,count);
+    }
+    if (request!==diagnosticRequest) return;
+    diagnosticSheet={url:URL.createObjectURL(blob),labels};
+    updateDiagnosticOptions();
+    el("detection-message").textContent="";
+  } catch {
+    if (request===diagnosticRequest) el("detection-message").textContent="Diagnostic images unavailable.";
+  }
+}
+el("model-details").addEventListener("toggle",()=>{
+  setDiagnosticVisibility();
+  if (el("model-details").open) loadModelDetails();
+});
+el("detection-inspector").addEventListener("toggle",setDiagnosticVisibility);
+async function fetchObservedCrop(token, shot, frame) {
+  const response = await fetch(`inspection/${token}/${shot}/${frame}-observed.png`);
+  if (!response.ok) throw Error("Observed crop unavailable");
+  const values = name => response.headers.get("X-"+name).split(",").map(Number);
+  const crop = values("Crop"), depth = values("Depth"), focal = values("Focal");
+  const outline = JSON.parse(response.headers.get("X-Outline") || "[]");
+  return {url:URL.createObjectURL(await response.blob()),crop,depth,focal,outline};
+}
+function clearHover() {
+  clearTimeout(hoverTimer);
+  hoverSequence++;
+  hoverFrame=null;
+  if (hoverCrop) URL.revokeObjectURL(hoverCrop.url);
+  hoverCrop=null;
+  el("hover-crop").hidden=true;
+  el("hover-crop-lines").hidden=true;
+  el("hover-heading").textContent="Detection preview";
+  el("hover-note").textContent="Hover over a detection in the video.";
+}
+function previewDetection(frame) {
+  if (!el("hover-preview").open || frame===hoverFrame) return;
+  clearTimeout(hoverTimer);
+  const sequence=++hoverSequence;
+  hoverFrame=frame;
+  if (hoverCrop) URL.revokeObjectURL(hoverCrop.url);
+  hoverCrop=null;
+  hoverTimer=setTimeout(async ()=>{
+    el("hover-heading").textContent=`Detection preview · Frame ${frame}`;
+    el("hover-crop").hidden=true;
+    el("hover-crop-lines").hidden=true;
+    el("hover-note").textContent="Loading observed crop…";
+    try {
+      const crop=await fetchObservedCrop(run.run.split("-")[2],run.shots[shotIndex].number,frame);
+      if (sequence!==hoverSequence) { URL.revokeObjectURL(crop.url); return; }
+      hoverCrop=crop;
+      drawObservedCrop(hoverCrop,frame,"hover-crop","hover-note");
+    } catch {
+      if (sequence===hoverSequence) el("hover-note").textContent="Observed crop unavailable.";
+    }
+  },90);
+}
+async function loadObservedCrop(token, shot, frame) {
+  const sequence = ++inspectionSequence;
+  if (inspectionCrop) URL.revokeObjectURL(inspectionCrop.url);
+  inspectionCrop = null;
+  const canvas = el("observed-trajectory");
+  canvas.hidden = true;
+  el("observed-trajectory-lines").hidden = true;
+  el("observed-trajectory-note").textContent = "";
+  try {
+    const crop = await fetchObservedCrop(token,shot,frame);
+    if (sequence !== inspectionSequence) { URL.revokeObjectURL(crop.url); return; }
+    inspectionCrop = crop;
+    drawObservedCrop();
+  } catch (error) {
+    if (sequence===inspectionSequence)
+      el("observed-trajectory-note").textContent = "Observed crop unavailable.";
+  }
+}
+function projectionAt(rows, frame) {
+  const i = lowerBound(rows,frame,row=>row[0]);
+  if (rows[i]?.[0]===frame) return rows[i].slice(1);
+  if (!i || i===rows.length || rows[i][0]-rows[i-1][0]>6) return null;
+  const a=rows[i-1], b=rows[i];
+  const alpha=(run.pts[frame]-run.pts[a[0]])/(run.pts[b[0]]-run.pts[a[0]]);
+  return a.slice(1).map((x,j)=>x+(b[j+1]-x)*alpha);
+}
+function refinementEllipseAt(shot, frame) {
+  const rows=shot.refinementEllipses ?? [];
+  const index=lowerBound(rows,frame,row=>row[0]);
+  return rows[index]?.[0]===frame ? rows[index] : null;
+}
+function drawObservedCrop(data=inspectionCrop, targetFrame=inspectedFrame,
+                          canvasId="observed-trajectory",noteId="observed-trajectory-note") {
+  if (!data || targetFrame==null) return;
+  const {url,crop:[x,y,w,h],depth,focal}=data;
+  const trial = ransacData?.detectorTrials?.[targetFrame];
+  const primary = ransacDetections.get(targetFrame);
+  const slot = targetFrame===inspectedFrame
+    ? inspectionCandidate ?? currentRansac()?.votes.get(targetFrame)?.slot ?? 0 : 0;
+  const alternative = slot ? primary?.alternatives?.[slot-1] : null;
+  const revised = trial?.outline && el("trial-outline").checked && inspectionCandidate==null;
+  const outline = alternative?.outline ?? (revised ? trial.outline : data.outline);
+  const image=el(canvasId), lines=el(canvasId+"-lines"), ctx=lines.getContext("2d");
+  const scale=4;
+  lines.width=w*scale;
+  lines.height=h*scale;
+  image.width=w;
+  image.height=h;
+  if (image.getAttribute("src")!==url) image.src=url;
+  image.hidden=lines.hidden=false;
+  const local=([u,v])=>[(u-x)*scale,(v-y)*scale];
+  const shot=run.shots[shotIndex], base=selectedStage?.path ?? shot.fit;
+  const extension=visibleReboundExtension(shot);
+  const path=[...base,...extension];
+  const world=[...(selectedStage?.world ?? shot.world),...(extension.length ? shot.reboundExtensionWorld : [])];
+  const xyz=projectionAt(world,targetFrame), point=projectionAt(path,targetFrame);
+  const sampled = path.some(p=>p[0]===targetFrame);
+  const near = p=>Math.abs(p[0]-targetFrame)<=10;
+  const refined = el("fit").checked;
+  const showObservations = el("detections").checked;
+  const frameProposals = (shot.candidateProposals ?? [])
+    .find(item=>item.frame===targetFrame)?.candidates ?? [];
+  if (el("detector-proposals").checked && frameProposals.length) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0,0,w*scale,h*scale);
+    ctx.clip();
+    for (const candidate of frameProposals) {
+      const strength=position((candidate.strength-15)/81,0,1);
+      const color=`hsl(${275-235*strength} 92% 63%)`;
+      const cx=(candidate.xPx-x)*scale, cy=(candidate.yPx-y)*scale;
+      const cw=candidate.widthPx*scale, ch=candidate.heightPx*scale;
+      if (cx+cw/2<0 || cx-cw/2>w*scale || cy+ch/2<0 || cy-ch/2>h*scale) continue;
+      ctx.strokeStyle=color;
+      ctx.lineWidth=2.2;
+      ctx.setLineDash([6,4]);
+      ctx.strokeRect(cx-cw/2,cy-ch/2,cw,ch);
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+  const fittedEllipse=refinementEllipseAt(shot,targetFrame);
+  if (fittedEllipse) {
+    const [,cx,cy,diameter,blur,angle]=fittedEllipse;
+    const [u,v]=local([cx,cy]);
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(u,v,(diameter+blur)*scale/2,diameter*scale/2,angle,0,2*Math.PI);
+    ctx.strokeStyle="#10151a";
+    ctx.lineWidth=4;
+    ctx.stroke();
+    ctx.strokeStyle="#ff6bc8";
+    ctx.lineWidth=2.2;
+    ctx.stroke();
+    ctx.restore();
+  }
+  if (refined) {
+    segment(ctx,base.filter(near).map(p=>local(p.slice(1))),blue,1.8);
+    ctx.setLineDash([5,4]);
+    if (extension.length)
+      segment(ctx,[...base.slice(-1),...extension].filter(near).map(p=>local(p.slice(1))),blue,1.8);
+    ctx.setLineDash([]);
+  }
+  for (const {item,color} of visibleRansacPaths()) {
+    const samples=item.samples.filter(near);
+    segment(ctx,samples.map(p=>local(p.slice(1,3))),color,1.8);
+    const match=samples.find(row=>row[0]===targetFrame);
+    if (match) ring(ctx,...local(match.slice(1,3)),4,color);
+  }
+  if (showObservations && outline.length>1)
+    segment(ctx,[...outline,outline[0]].map(local),yellow,1.8);
+  const observed=shot.detections.find(row=>row[0]===targetFrame);
+  if (showObservations && observed) {
+    const [u,v]=local(alternative ? [alternative.x,alternative.y] :
+                      revised ? [trial.model.x,trial.model.y] : observed.slice(1));
+    segment(ctx,[[u-5,v],[u+5,v]],yellow,1.8);
+    segment(ctx,[[u,v-5],[u,v+5]],yellow,1.8);
+  }
+  const z=xyz ? depth[3]+xyz.reduce((sum,value,i)=>sum+value*depth[i],0) : NaN;
+  if (refined && point && z>.04) {
+    ctx.strokeStyle=blue; ctx.lineWidth=2;
+    ctx.setLineDash(sampled?[]:[5,4]);
+    ctx.beginPath();
+    ctx.ellipse(...local(point),.02*focal[0]*scale/z,.02*focal[1]*scale/z,0,0,2*Math.PI);
+    ctx.stroke();
+  }
+  const labels = [];
+  if (refined && point) labels.push(sampled ? "Cyan: refined trajectory" : "Cyan: interpolated refined trajectory");
+  if (visibleRansacPaths().length) labels.push("RANSAC trajectories use their overlay colors");
+  if (showObservations && observed) labels.push("Yellow: detection outline and center");
+  if (el("detector-proposals").checked)
+    labels.push(frameProposals.length
+      ? `${frameProposals.length} colored dashed boxes: unlinked proposals on this frame`
+      : "No detector proposals on this frame");
+  if (el("detector-proposals").checked && fittedEllipse)
+    labels.push("Pink ellipse: direct-refinement fit (diameter + motion blur)");
+  el(noteId).textContent = labels.join(" · ");
+}
+function moveInspection(delta){
+  const rows=run.shots[shotIndex].detections;
+  const target=rows[rows.findIndex(row=>row[0]===inspectedFrame)+delta];
+  if(!target)return;
+  video.pause();seekTo(target[0]);inspectDetection(target[0]);
+}
+el("inspect-previous").onclick=()=>moveInspection(-1);
+el("inspect-next").onclick=()=>moveInspection(1);
+el("inspect-close").onclick=()=>{
+  el("detection-inspector").hidden=true;
+  inspectedFrame=null;
+  inspectionCandidate=null;
+  clearDiagnosticPanels();
+  inspectionSequence++;
+  if (inspectionCrop) URL.revokeObjectURL(inspectionCrop.url);
+  inspectionCrop=null;
+};
+const filter=el("shot-filter");
+if([...filter.options].some(option=>option.value===query.get("filter")))filter.value=query.get("filter");
+function includesStatus(value){
+  if(filter.value==="edge")return ["table_bounce_short_rebound","table_contact_predicted"].includes(value);
+  if(filter.value==="no-bounce")return ["flight_only_scale_weak","table_contact_predicted"].includes(value);
+  if(filter.value==="missing")return !["table_bounce","table_bounce_short_rebound","misfire"].includes(value);
+  return filter.value==="all"||filter.value===value;
+}
+function matchingRuns(){
+  return review.runs.map((spec,index)=>({index,count:Object.entries(spec.status)
+    .filter(([value])=>includesStatus(value)).reduce((sum,[,count])=>sum+count,0)}));
+}
+function refreshRunOptions(){
+  const runs=matchingRuns();
+  const total=runs.reduce((sum,row)=>sum+row.count,0);
+  for(const row of runs)el("recording").options[row.index].disabled=!row.count;
+  el("overview").textContent=filter.value==="all"
+    ?`${total} shot attempts across ${review.runs.length} full recordings`
+    :`${total} matching shots across ${runs.filter(row=>row.count).length} recordings`;
+}
+function refreshShotOptions(){
+  selectable=run.shots.flatMap((shot,i)=>includesStatus(shot.status)?[i]:[]);
+  el("shot").replaceChildren(...selectable.map(i=>new Option(run.shots[i].number,i)));
+}
+function showDiagnostic(shot){
+  const d=shot.diagnostic;
+  el("fit-diagnostic").hidden=!d;
+  if(!d)return;
+  el("fit-reason").textContent=d.reason??(d.candidates.length
+    ?"The tabletop candidates did not yield an accepted fit."
+    :"No direction-change candidate passed the tabletop search.");
+  text("fit-evidence",[
+    ["Usable detections",String(d.usableDetections)],
+    ["Tabletop candidates tried",String(d.candidates.length)],
+    ...(d.fallback?[["Fallback",d.fallback]]:[]),
+    ...(d.replayStatus?[["Replay status",status[d.replayStatus]]]:[])
+  ]);
+  el("candidate-frames").replaceChildren(...d.candidates.map(candidate=>{
+    const button=document.createElement("button");
+    button.textContent=`Frame ${candidate.frame} · ${candidate.reason??"Accepted on replay"}`
+      +(candidate.medianPx!=null?` · ${number(candidate.medianPx,1)} px median`:"");
+    button.onclick=()=>{video.pause();seekTo(candidate.frame);};
+    return button;
+  }));
+  el("candidate-legend").hidden=!d.candidates.length;
+}
+function stepShot(delta){
+  if(!run||!selectable.length||loadingRun)return;
+  const next=selectable.indexOf(shotIndex)+delta;
+  if(next>=0&&next<selectable.length){selectShot(selectable[next]);return;}
+  const current=el("recording").selectedIndex;
+  const available=matchingRuns().filter(row=>row.count&&(row.index-current)*delta>0);
+  const destination=delta>0?available[0]:available.at(-1);
+  if(destination){
+    el("recording").selectedIndex=destination.index;
+    selectRun(destination.index,{last:delta<0});
+  }
+}
+function setRunLoading(value){
+  loadingRun=value;
+  for(const id of ["shot","shot-filter","previous","next"])el(id).disabled=value;
+  el("shot-seek").disabled=value || !shotFrameRange || shotFrameRange.first===shotFrameRange.last;
+}
+const text = (parent, rows) => {
+  const node = el(parent);
+  node.replaceChildren();
+  for (const [name,value] of rows) {
+    const key = document.createElement("dt"), detail = document.createElement("dd");
+    key.textContent = name;
+    detail.textContent = value;
+    node.append(key,detail);
+  }
+};
+const number = (value, digits = 2) => value.toFixed(digits);
+function lowerBound(list, value, key = x => x) {
+  let lo = 0, hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (key(list[mid]) < value) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+function position(value, min, max) { return Math.max(min,Math.min(max,value)); }
+function nearestFrame(seconds) {
+  const pts = run.pts, micros = seconds * 1e6 + pts[0];
+  const right = position(lowerBound(pts,micros),0,pts.length-1);
+  return right > 0 && micros - pts[right-1] < pts[right] - micros ? right-1 : right;
+}
+function nearestDetection(rows,targetFrame) {
+  if (!rows?.length) return null;
+  const i=lowerBound(rows,targetFrame,row=>row[0]);
+  if (!i) return rows[0];
+  if (i===rows.length) return rows.at(-1);
+  return targetFrame-rows[i-1][0] <= rows[i][0]-targetFrame ? rows[i-1] : rows[i];
+}
+function focusFrameDetection(shot,force=false) {
+  if (!run || !shot) return;
+  if (shot!==frameFocusShot) {
+    frameFocusShot=shot;
+    frameFocusDetection=null;
+    lastFocusedFrame=null;
+  }
+  if (!force && frame===lastFocusedFrame) return;
+  lastFocusedFrame=frame;
+  const detection=nearestDetection(shot.detections,frame);
+  if (!detection) {
+    if (!hasSeenReviewFrame) {
+      Object.assign(zoom,{scale:1,x:0,y:0});
+      applyZoomTransform();
+    }
+    hasSeenReviewFrame=true;
+    return;
+  }
+  hasSeenReviewFrame=true;
+  if (zoom.scale===1 && !hasAutoZoomedToDetection) {
+    zoom.scale=initialDetectionZoom;
+    hasAutoZoomedToDetection=true;
+  }
+  const bounds=overlay.canvas.getBoundingClientRect();
+  zoom.x=bounds.width/2-(detection[1]/1280*bounds.width)*zoom.scale;
+  zoom.y=bounds.height/2-(detection[2]/720*bounds.height)*zoom.scale;
+  applyZoomTransform();
+  if (frameFocusDetection!==detection[0]) {
+    frameFocusDetection=detection[0];
+    inspectDetection(detection[0]);
+  }
+}
+function seekTo(next) {
+  if (!run) return;
+  frame = position(next,0,run.pts.length-1);
+  if (video.readyState >= 1) video.currentTime = (run.pts[frame]-run.pts[0]+45)/1e6;
+  focusFrameDetection(run.shots[shotIndex]);
+  draw();
+}
+function framesForShot(index) {
+  const {pts,shots} = run;
+  const shot = shots[index];
+  if (shot.frameImages) return shot.frameImages;
+  const event = position(shot.eventFrame,0,pts.length-1);
+  // Use the acquisition window even when no image detections survived.
+  let first = lowerBound(pts,pts[event]-270000);
+  let last = lowerBound(pts,pts[event]+970000)-1;
+  for (const samples of [shot.detections,shot.fit,shot.reboundExtension]) {
+    if (!samples?.length) continue;
+    first = Math.min(first,samples[0][0]);
+    last = Math.max(last,samples.at(-1)[0]);
+  }
+  const previous = shots[index-1]?.eventFrame ?? -1;
+  const next = shots[index+1]?.eventFrame ?? pts.length;
+  return {first:position(first,Math.min(event,previous+1),event),
+          last:position(last,event,Math.max(event,Math.min(next-1,pts.length-1)))};
+}
+function showAudioCues(shot) {
+  const cues = shot.audioCues ?? [];
+  const {first,last} = shotFrameRange;
+  const percent = f => 100*position((f-first)/Math.max(1,last-first),0,1);
+  const bands = [];
+  for (const cue of cues) {
+    if (cue.lastFrame >= first && cue.firstFrame <= last) {
+      const band = document.createElement("span");
+      band.className = cue.onFlight ? "" : "arrival";
+      band.style.left = `${percent(cue.firstFrame)}%`;
+      band.style.width = `${percent(cue.lastFrame)-percent(cue.firstFrame)}%`;
+      band.style.opacity = cue.score==null ? "0.75" : String(.3+.7*cue.score);
+      band.title = `${cue.onFlight ? "Impact estimate" : "Microphone arrival"} · frame ${cue.frame}`;
+      bands.push(band);
+    }
+  }
+  const playhead = document.createElement("span");
+  playhead.className = "playhead";
+  playhead.id = "audio-playhead";
+  el("audio-lane").replaceChildren(...bands,playhead);
+  el("audio-lane").setAttribute("aria-label", cues.length
+    ? `Audio impact candidates: ${cues.length} candidates, purple impact estimates and gray microphone arrivals`
+    : "Audio impact candidates: no candidates for this shot");
+  el("audio-lane").setAttribute("aria-valuemin", first);
+  el("audio-lane").setAttribute("aria-valuemax", last);
+  el("audio-lane").setAttribute("aria-valuenow", frame);
+}
+function selectShot(index, seek = true) {
+  if(index!==shotIndex)el("inspect-close").click();
+  shotIndex = position(index,0,run.shots.length-1);
+  el("shot").value = shotIndex;
+  const shot = run.shots[shotIndex], impact = shot.impact, robot = shot.robot;
+  shotFrameRange = framesForShot(shotIndex);
+  const shotSeek = el("shot-seek");
+  shotSeek.min = shotFrameRange.first;
+  shotSeek.max = shotFrameRange.last;
+  shotSeek.disabled = loadingRun || shotFrameRange.first===shotFrameRange.last;
+  if (shot !== displayedShot) {
+    clearHover();
+    displayedShot = shot;
+    showAudioCues(shot);
+    loadRefinement(shot);
+    loadRansac(shot);
+  }
+  el("shot-title").textContent = "Shot " + shot.number;
+  el("status").textContent = status[shot.status];
+  const rows = [
+    ["Commanded speed",number(shot.params.speedMps)+" m/s"],
+    ["Commanded spin",number(shot.params.spinRps,1)+" rev/s"],
+    ["Elevation / aim",number(shot.params.elevationDeg,1)+"° / "+number(shot.params.aimDeg,1)+"°"],
+    ["Image observations",shot.detections.length.toLocaleString()]
+  ];
+  if (shot.fitFailureReason) rows.push(["Trajectory fit",shot.fitFailureReason]);
+  if (impact) rows.push(["Bounce since video start",number(impact.seconds,3)+" s (sensor)"],
+    ["Bounce x / y",impact.positionM.slice(0,2).map(x=>number(x,3)).join(" / ")+" m"],
+    ["Incoming speed at bounce",number(Math.hypot(...impact.incomingMps))+" m/s"]);
+  if(impact?.reboundObservations!=null)rows.push(["Rebound detections",String(impact.reboundObservations)]);
+  if(shot.reboundEndReason) {
+    rows.push(["Rebound extension",`${shot.reboundExtension.length} supported frames`],
+              ["Rebound stopped",shot.reboundEndReason]);
+  }
+  if (shot.reboundRecovery?.addedFrames) {
+    rows.push(["Recovered from video",`${shot.reboundRecovery.addedFrames} rebound frames`]);
+  }
+  if (shot.boundaryGrowth?.convergedNoiseScalesPx) {
+    rows.push(["Converged noise levels",shot.boundaryGrowth.convergedNoiseScalesPx.join(" → ")+" px"],
+              ["Accepted growth passes",String(shot.boundaryGrowth.passes)]);
+  }
+  if (shot.audioImpactProposal) {
+    const cue = shot.audioImpactProposal;
+    rows.push(["Impact initialization", cue.source === "expanded" ? "Expanded audio shortlist" :
+      cue.source === "legacy-ransac" ? "Audio-guided RANSAC" : "Initial audio shortlist"]);
+    if (impact && cue.correctedCameraSeconds != null) rows.push(["Fit time minus audio cue",
+      number(1000 * (impact.seconds - cue.correctedCameraSeconds), 1) + " ms"]);
+  }
+  if(shot.predictedImpact){
+    const p=shot.predictedImpact;
+    rows.push(["Predicted contact",number(p.seconds,3)+" s · "+(p.offscreen?"outside image":"near image edge")],
+      ["Extrapolation from last supported detection",number(p.extrapolationMs,0)+" ms"]);
+  }
+  if (shot.netCrossing) rows.push(["Ball bottom above nominal net",
+    number(100*shot.netCrossing.ballBottomAboveNominalNetM,1)+" cm"]);
+  const withheldMedian = shot.fitQuality?.withheldFrames?.medianPx;
+  if (shot.ransacInitialization) {
+    const seed=shot.ransacInitialization;
+    rows.push(["Refinement seed",`${seed.variant} · sample ${seed.sample}`],
+              ["RANSAC seed support",`${seed.inliers} detections · ${seed.alternatives} alternatives`]);
+  }
+  if (withheldMedian != null) rows.push(["Withheld-frame median",number(withheldMedian)+" px"]);
+  const fitRms = shot.fitQuality?.optimization?.rmsPx;
+  if (fitRms != null) rows.push(["Optimization RMS",number(fitRms)+" px"]);
+  if (robot) rows.push(["Wheel exit to extrapolated flight",number(robot.releaseToFlightMm,1)+" mm"]);
+  text("shot-details",rows);
+  showDiagnostic(shot);
+  if (seek) {
+    video.pause();
+    seekTo(position((shot.detections[0]?.[0] ?? shot.eventFrame)-10,
+                    shotFrameRange.first,shotFrameRange.last));
+  } else focusFrameDetection(shot,true);
+  draw();
+}
+function segment(ctx, points, color, width) {
+  if (!points.length) return;
+  ctx.strokeStyle=color; ctx.lineWidth=ctx===overlay ? width/zoom.scale : width; ctx.beginPath(); ctx.moveTo(...points[0]);
+  for (const point of points.slice(1)) ctx.lineTo(...point);
+  ctx.stroke();
+}
+function ring(ctx,x,y,r,color,imageSized=false) {
+  const onVideo = ctx===overlay;
+  ctx.strokeStyle=color;
+  ctx.lineWidth=onVideo ? 2.5/zoom.scale : 2.5;
+  ctx.beginPath();
+  ctx.arc(x,y,onVideo&&!imageSized ? r/zoom.scale : r,0,2*Math.PI);
+  ctx.stroke();
+}
+function clearVideoOverlay() {
+  const canvas=overlay.canvas;
+  const bounds=canvas.getBoundingClientRect();
+  const dpr=window.devicePixelRatio || 1;
+  const width=Math.max(1,Math.round(bounds.width*dpr));
+  const height=Math.max(1,Math.round(bounds.height*dpr));
+  if (canvas.width!==width) canvas.width=width;
+  if (canvas.height!==height) canvas.height=height;
+  overlay.resetTransform();
+  overlay.clearRect(0,0,width,height);
+  overlay.setTransform(width/1280*zoom.scale,0,0,height/720*zoom.scale,
+                       zoom.x*width/Math.max(1,bounds.width),
+                       zoom.y*height/Math.max(1,bounds.height));
+}
+function visibleRansacPaths() {
+  if (!el("ransac-visible").checked) return [];
+  const selected=el("ransac-variant").value;
+  return Array.from(ransacVersions,([name,{color,visible}])=>({
+    name,color, item:visible && (name===selected ? currentRansac()?.candidate : ransacLeaders.get(name)),
+  })).filter(path=>path.item);
+}
+
+function drawRansac(trail) {
+  const layer = el("ransac-overlay");
+  const ranked = currentRansac();
+  if (!ranked) {layer.replaceChildren();return;}
+  const {candidate,votes} = ranked;
+  const vote = votes.get(frame);
+  const primary = ransacDetections.get(frame);
+  const detection = vote?.slot ? primary?.alternatives?.[vote.slot-1] : primary;
+  const covariance = detection?.covariance;
+  const uncertainty = covariance ? ` · σx ${number(Math.sqrt(covariance[0][0]))} px · σy ${number(Math.sqrt(covariance[1][1]))} px · σdiameter ${number(Math.sqrt(covariance[2][2]))} px` : "";
+  el("ransac-frame-score").textContent = vote
+    ? `Frame ${frame} · ${number(vote.px)} px center residual · scoring residual ${number(vote.error)} · diameter residual ${number(vote.diameterResidual)} · ${ransacHeld.has(frame) ? "withheld" : `vote ${number(vote.vote)}`}${uncertainty}`
+    : detection ? `Frame ${frame} · outside hypothesis coverage${uncertainty}` : "";
+
+  const shapes = document.createDocumentFragment();
+  function shape(name, attrs) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg",name);
+    for (const [key,value] of Object.entries({fill:"none","vector-effect":"non-scaling-stroke",...attrs}))
+      node.setAttribute(key,value);
+    shapes.append(node);
+  }
+  const within = f=>trail || Math.abs(frame-f)<=24;
+  for (const {name,color,item} of visibleRansacPaths()) {
+    let strip=[];
+    function flush() {
+      if (strip.length>1) shape("polyline",{points:strip.map(row=>row.slice(1,3).join(",")).join(" "),
+                                           stroke:color,"stroke-width":trajectoryWidth,"data-ransac-version":name});
+      strip=[];
+    }
+    for (const row of item.samples) {
+      if (row[0]>(item.displayEndFrame??Infinity)) break;
+      if (!within(row[0]) || (strip.length && row[0]-strip.at(-1)[0]>6)) flush();
+      if (within(row[0])) strip.push(row);
+    }
+    flush();
+  }
+  if (el("ransac-observations").checked) {
+    const shown = new Set();
+    for (const [f,u,v] of candidate.samples) {
+      const result = votes.get(f);
+      if (!within(f) || (el("hide-unmatched").checked && !result.inlier)) continue;
+      shown.add(f);
+      const primary= ransacDetections.get(f);
+      const alternatives=primary.alternatives??[];
+      const {x,y} = result.slot ? alternatives[result.slot-1] : primary;
+      const brightness = 32+28*position(result.vote/2,0,1);
+      const color = ransacHeld.has(f) ? "#b491e8" : result.inlier ? `hsl(146 80% ${brightness}%)` : "#868d93";
+      shape("circle",{cx:x,cy:y,r:3/zoom.scale,stroke:color,"stroke-width":1.8,
+                      "data-frame":f,"data-vote":number(result.vote)});
+      if (el("residual-vectors").checked && result.inlier) {
+        shape("line",{x1:x,y1:y,x2:u,y2:v,stroke:color,"stroke-width":1});
+      }
+    }
+    if (!el("hide-unmatched").checked) {
+      for (const [f,{x,y}] of ransacDetections) if (within(f) && !shown.has(f)) {
+        shape("circle",{cx:x,cy:y,r:2.5/zoom.scale,stroke:"#868d93","stroke-width":1.2});
+      }
+    }
+    for (const [index,f] of candidate.seedFrames.entries()) {
+      if (!within(f)) continue;
+      const primary = ransacDetections.get(f);
+      const slot = candidate.seedSlots?.[index] ?? 0;
+      const {x,y} = slot ? primary.alternatives[slot-1] : primary;
+      const r = 7/zoom.scale;
+      shape("rect",{x:x-r,y:y-r,width:2*r,height:2*r,stroke:"#ff57cb","stroke-width":2});
+    }
+    for (const sample of candidate.rejectedSeedSamples??[]) {
+      const f=sample.frame;
+      if (!within(f)) continue;
+      const primary=ransacDetections.get(f);
+      if (!primary) continue;
+      const slot=sample.slot??0;
+      const detection=slot?primary.alternatives?.[slot-1]:primary;
+      if (!detection) continue;
+      const r=6/zoom.scale;
+      shape("line",{x1:detection.x-r,y1:detection.y-r,x2:detection.x+r,y2:detection.y+r,
+                     stroke:"#ff6b6b","stroke-width":2});
+      shape("line",{x1:detection.x-r,y1:detection.y+r,x2:detection.x+r,y2:detection.y-r,
+                     stroke:"#ff6b6b","stroke-width":2});
+    }
+  }
+  if (el("detections").checked && el("detection-groups").checked) {
+    for (const [f,d] of ransacDetections) {
+      if (!within(f) || !d.alternatives?.length) continue;
+      const active = f===frame || f===inspectedFrame;
+      const group = [d,...d.alternatives];
+      const match = votes.get(f);
+      const selected = match?.inlier ? match.slot : null;
+      for (const [slot,candidate] of group.entries()) {
+        const stroke=slot===selected?"#85e8ff":"#86a9d5";
+        shape("circle",{cx:candidate.x,cy:candidate.y,r:(active?7:4)/zoom.scale,
+                        stroke,"stroke-width":active?2:1,
+                        "data-alternative-frame":f,"data-slot":slot});
+        if (active && candidate.outline?.length) {
+          shape("polygon",{points:candidate.outline.map(point=>point.join(",")).join(" "),
+                           stroke,"stroke-width":1,"stroke-dasharray":slot===selected?"none":"3 3"});
+        }
+      }
+    }
+  }
+  if (covariance && el("detections").checked && el("ransac-covariance").checked) {
+    const input = el("covariance-scale");
+    const scale = input.validity.valid && Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : 3;
+    const a=covariance[0][0], b=covariance[0][1], c=covariance[1][1];
+    const split=Math.hypot(a-c,2*b);
+    const {x,y}=detection;
+    const angle=.5*Math.atan2(2*b,a-c)*180/Math.PI;
+    shape("ellipse",{cx:x,cy:y,rx:scale*Math.sqrt((a+c+split)/2),
+                     ry:scale*Math.sqrt(Math.max(0,(a+c-split)/2)),stroke:"#fff","stroke-width":1.6,
+                     transform:`rotate(${angle} ${x} ${y})`,"data-covariance":"center"});
+  }
+  layer.replaceChildren(shapes);
+}
+function visibleReboundExtension(shot) {
+  return el("fit").checked && selectedStage?.label==="Saved trajectory" && el("rebound-extension").checked
+    ? (shot.reboundExtension ?? []) : [];
+}
+function drawPlan(shot, stage) {
+  plan.clearRect(0,0,525,300);
+  const xy = (x,y) => [35+x*164,150+y*141];
+  plan.strokeStyle="#71858e"; plan.lineWidth=1; plan.strokeRect(35,42.5,2.74*164,215);
+  plan.setLineDash([5,4]);
+  segment(plan,[xy(1.37,-.7625),xy(1.37,.7625)],"#71858e",1.2);
+  plan.setLineDash([]);
+  if (el("fit").checked)
+    segment(plan,(stage?.world ?? shot.world).map(row=>xy(...row.slice(1,3))),blue,2.5);
+  for (const {item,color} of visibleRansacPaths())
+    segment(plan,item.samples.map(row=>xy(row[3],row[4])),color,1.8);
+  if (visibleReboundExtension(shot).length) {
+    plan.setLineDash([5,4]);
+    segment(plan,[...shot.world.slice(-1),...shot.reboundExtensionWorld].map(row=>xy(...row.slice(1,3))),blue,2.5);
+    plan.setLineDash([]);
+  }
+  if (el("fit").checked && stage?.label === "Saved trajectory" && shot.impact) ring(plan,...xy(...shot.impact.positionM),5,yellow);
+  if(el("fit").checked && stage?.label === "Saved trajectory" && shot.predictedImpact){
+    plan.setLineDash([3,3]);
+    ring(plan,...xy(...shot.predictedImpact.positionM),6,"#d0a5ff");
+    plan.setLineDash([]);
+  }
+  if (shot.robot) {
+    const [x,y]=xy(...shot.robot.releaseM);
+    segment(plan,[[x-5,y],[x+5,y]],"#edf2f4",2);
+    segment(plan,[[x,y-5],[x,y+5]],"#edf2f4",2);
+  }
+  plan.fillStyle="#aebbc2";plan.font="13px system-ui";
+  plan.fillText("Robot end",35,280);plan.fillText("Far end",434,280);
+}
+function draw() {
+  if (!run || !shotFrameRange) return;
+  const shot = run.shots[shotIndex];
+  if (!shot) return;
+  const still = el("shot-frame-image");
+  const images = shot.frameImages;
+  const needsStill = video.paused || video.readyState < 2;
+  const workspaceView = location.pathname.match(/^\/view\/[\w-]+\//)?.[0];
+  const src = needsStill && images && frame>=images.first && frame<=images.last
+    ? `${images.directory}/${frame}.webp`
+    : needsStill && workspaceView
+      ? `${workspaceView}recordings/frame/${encodeURIComponent(run.run)}/${frame}.jpg`
+      : null;
+  if (src && still.getAttribute("src") !== src) still.src = src;
+  still.hidden = !src;
+  clearVideoOverlay();
+  if (el("table").checked) {
+    const geometry = run.geometrySegments ?? run.geometry.map(points=>[points]);
+    geometry.forEach((parts,index)=>{
+      for (const points of parts) segment(overlay,points,index>=7?"#7ab6d6":yellow,index>=7?1.35:1.15);
+    });
+  }
+  const proposalFrames = shot.candidateProposals ?? [];
+  el("proposal-layer-control").hidden = proposalFrames.length === 0;
+  const proposalsAtFrame = proposalFrames.find(item=>item.frame===frame)?.candidates ?? [];
+  const trail = el("trail").checked && video.paused;
+  const nearbyProposalFrames = proposalFrames.filter(item=>trail || Math.abs(frame-item.frame)<=24);
+  const visibleProposalCount = nearbyProposalFrames.reduce((sum,item)=>sum+item.candidates.length,0);
+  const refinementEllipses = shot.refinementEllipses ?? [];
+  const visibleRefinementEllipses = refinementEllipses.filter(row=>trail || Math.abs(frame-row[0])<=24);
+  const currentRefinementEllipse = refinementEllipseAt(shot,frame);
+  const proposalLegend = el("proposal-legend");
+  proposalLegend.hidden = proposalFrames.length === 0;
+  if (proposalFrames.length) {
+    const strengths = proposalsAtFrame.map(item=>item.strength);
+    const low = strengths.length ? Math.min(...strengths) : null;
+    const high = strengths.length ? Math.max(...strengths) : null;
+    proposalLegend.textContent = strengths.length
+      ? `Frame ${frame} · ${strengths.length} proposals here · ${visibleProposalCount} boxes across ${nearbyProposalFrames.length} frames · ${visibleRefinementEllipses.length} direct-refinement ellipses (pink) · strength ${number(low,0)}–${number(high,0)} (not probability)`
+      : `Frame ${frame} · no proposals here · ${visibleProposalCount} boxes and ${visibleRefinementEllipses.length} direct-refinement ellipses across ${nearbyProposalFrames.length} frames`;
+    if (el("detector-proposals").checked) {
+      for (const proposalFrame of nearbyProposalFrames) {
+        const currentFrame = proposalFrame.frame===frame;
+        for (const candidate of proposalFrame.candidates) {
+          const strength = position((candidate.strength-15)/81,0,1);
+          const color = `hsl(${275-235*strength} 92% 63%)`;
+          const x = candidate.xPx, y = candidate.yPx;
+          overlay.globalAlpha = currentFrame ? 1 : .62;
+          overlay.strokeStyle = color;
+          overlay.lineWidth = (currentFrame ? 1.55 : 1.05) / zoom.scale;
+          overlay.setLineDash(currentFrame ? [] : [3/zoom.scale,2/zoom.scale]);
+          overlay.strokeRect(x-candidate.widthPx/2,y-candidate.heightPx/2,
+                             candidate.widthPx,candidate.heightPx);
+        }
+      }
+      overlay.globalAlpha = 1;
+      overlay.setLineDash([]);
+      for (const ellipse of visibleRefinementEllipses) {
+        const [,x,y,diameter,blur,angle]=ellipse;
+        overlay.globalAlpha=ellipse===currentRefinementEllipse ? 1 : .78;
+        overlay.beginPath();
+        overlay.ellipse(x,y,(diameter+blur)/2,diameter/2,angle,0,2*Math.PI);
+        overlay.strokeStyle="#10151a";
+        overlay.lineWidth=3/zoom.scale;
+        overlay.stroke();
+        overlay.strokeStyle="#ff6bc8";
+        overlay.lineWidth=(ellipse===currentRefinementEllipse ? 1.8 : 1.35)/zoom.scale;
+        overlay.stroke();
+      }
+      overlay.globalAlpha = 1;
+    }
+  }
+  const relevant = row => row[0] <= frame && row[0] >= frame - 24;
+  const fitPath = selectedStage?.path ?? shot.fit;
+  const extension = visibleReboundExtension(shot);
+  const projected = new Map([...fitPath,...extension].map(row=>[row[0],row]));
+  const mode = el("detection-color").value;
+  const gate = selectedStage?.gatePx;
+  const trainingFrames = selectedStage?.trainingFrames ? new Set(selectedStage.trainingFrames) : null;
+  const withheldFrames = selectedStage?.withheldFrames ? new Set(selectedStage.withheldFrames) : null;
+  const scaleInput = el("residual-scale");
+  const scale = scaleInput.validity.valid && scaleInput.valueAsNumber > 0 ? scaleInput.valueAsNumber : (gate || 6);
+  el("residual-scale-control").hidden = mode !== "residual";
+  const gradient = (value,max)=>`hsl(${205-195*position(value/max,0,1)} 89% 62%)`;
+  const elapsed = index => ((run.pts[index]-run.pts[0])/1e6-shot.robotEventSeconds)*1000;
+  const timeRange = shot.detections.map(row=>elapsed(row[0]));
+  const start = Math.min(...timeRange), span = Math.max(1,Math.max(...timeRange)-start);
+  const legends = {
+    support: trainingFrames ? "Green: used in this fit · Purple: withheld · Light gray: projected for review · Dark gray: outside fit" +
+        (gate ? " · Orange: outside the outlier threshold" : "")
+      : gate ? "Green: within saved outlier threshold · Orange: outside threshold · Gray: no paired projection"
+      : "Green: paired with a fitted projection · Gray: no paired projection",
+    "refinement-score": "Red to blue: lower to higher fit score · Gray: no projection",
+    residual: `Blue: 0 px → red: ${number(scale,1)} px and above · Gray: no paired projection`,
+    time: timeRange.length ? `Blue: ${number(start,0)} ms → red: ${number(start+span,0)} ms relative to the shot event` : "No observations",
+    weight: "Red: zero weight → blue: full robust weight · Gray: no paired projection"
+  };
+  el("fit-legend").textContent = legends[mode];
+  if (el("fit").checked) {
+    const path = trail ? fitPath : fitPath.filter(relevant);
+    const display = selectedStage?.displayPath;
+    if (display?.length) {
+      const supported = new Set(fitPath.map(row=>row[0]));
+      const end = el("rebound-extension").checked ? Infinity : fitPath.at(-1)?.[0] ?? Infinity;
+      let previous = null, style = null, points = [];
+      function flush() {
+        overlay.setLineDash(style ? [] : [5/zoom.scale,4/zoom.scale]);
+        segment(overlay,points,style ? blue : "#8ba6be",style ? trajectoryWidth : 1.5);
+        points=[];
+      }
+      for (const row of display) {
+        if (row[0]>end) break;
+        if (previous && row[0]===previous[0]+1) {
+          const solid=supported.has(previous[0]) && supported.has(row[0]);
+          if (solid!==style) flush();
+          if (!points.length) points.push(previous.slice(1));
+          style=solid;
+          points.push(row.slice(1));
+        } else flush();
+        previous=row;
+      }
+      flush();
+      overlay.setLineDash([]);
+    } else segment(overlay,path.map(row=>row.slice(1)),blue,trajectoryWidth);
+    if (!display?.length && extension.length) {
+      const extendedPath = [...fitPath.slice(-1),...extension];
+      overlay.setLineDash([5/zoom.scale,4/zoom.scale]);
+      segment(overlay,(trail ? extendedPath : extendedPath.filter(relevant)).map(row=>row.slice(1)),blue,trajectoryWidth);
+      overlay.setLineDash([]);
+    }
+    const hit = projected.get(frame) ?? display?.find(row=>row[0]===frame);
+    if (hit) ring(overlay,hit[1],hit[2],9,blue);
+    if (gate && el("show-gate").checked) {
+      for (const [,x,y] of path) ring(overlay,x,y,gate,"#5ccdeb50",true);
+    }
+  }
+  for (const {steps,color,visible} of fitVersions.values()) {
+    if (!visible) continue;
+    const stage=steps[refinementIndex(steps.length)];
+    let strip=[], previous=null;
+    for (const row of stage.displayPath ?? stage.path) {
+      if (previous!==null && row[0]>previous+1) {
+        segment(overlay,strip,color,2);
+        strip=[];
+      }
+      strip.push(row.slice(1));
+      previous=row[0];
+    }
+    segment(overlay,strip,color,2);
+  }
+  if (el("audio-overlay").checked) {
+    const path = [...fitPath,...extension];
+    for (const cue of shot.audioCues ?? []) {
+      if (!cue.onFlight || (!trail && Math.abs(cue.frame-frame)>24)) continue;
+      const point = projectionAt(path,cue.frame);
+      if (!point) continue;
+      const range = [projectionAt(path,cue.firstFrame),
+        ...path.filter(row=>row[0]>cue.firstFrame&&row[0]<cue.lastFrame).map(row=>row.slice(1)),
+        projectionAt(path,cue.lastFrame)].filter(Boolean);
+      segment(overlay,range,"#ec9bff99",4.5);
+      ring(overlay,...point,7,"#ec9bff");
+    }
+  }
+  const showMatches=el("refinement-matches").checked;
+  el("refinement-match-size-control").hidden=!showMatches;
+  if (showMatches && selectedStage?.matchedFrames) {
+    const matched = new Set(selectedStage.matchedFrames);
+    const control=el("refinement-match-size");
+    const radius=control.validity.valid && Number.isFinite(control.valueAsNumber) ? control.valueAsNumber : 5;
+    const observations=shot.refinementObservations ?? shot.detections;
+    for (const [f,x,y] of observations)
+      if (matched.has(f) && (trail || relevant([f,x,y]))) ring(overlay,x,y,radius,"#fff");
+  }
+  drawRansac(trail);
+  if (el("detections").checked) {
+    // The Observations layer represents the complete detector output. Keep it
+    // independent of the trajectory checkbox: refinementObservations is only
+    // the smaller subset used by the saved fit, not the detector result.
+    const observations = shot.detections;
+    const points = trail ? observations : observations.filter(relevant);
+    for (const [time,x,y] of points) {
+      const fit = projected.get(time);
+      const error = fit ? Math.hypot(x-fit[1],y-fit[2]) : Infinity;
+      const supported = fit && (!gate || error < gate);
+      if (!supported && el("hide-unmatched").checked) continue;
+      let color = "#79838c";
+      if (mode === "time") color = gradient(elapsed(time)-start,span);
+      else if (mode === "refinement-score") {
+        const row=selectedStage?.detectionRefinement?.rows[time];
+        const score=row?.[2]?.[row[1]]?.[2];
+        if (score!=null) color=gradient(1-score,1);
+      }
+      else if (fit && mode === "residual") color = gradient(error,scale);
+      else if (fit && mode === "weight") {
+        const weight = supported ? Math.exp(-Math.SQRT2*Math.max(0,error/selectedStage.sigmaPx-
+          selectedStage.fullWeightSigmas)/selectedStage.laplaceTailScale) : 0;
+        color = gradient(1-weight,1);
+      } else if(fit) color = trainingFrames
+        ? withheldFrames?.has(time) ? "#d0a5ff" : trainingFrames.has(time) ?
+          (supported ? green : "#ff9d78") : "#c0c9d1"
+        : supported ? green : "#ff9d78";
+      if (fit && el("residual-vectors").checked)
+        segment(overlay,[[x,y],fit.slice(1)],color,1.4);
+      if (frame===time) ring(overlay,x,y,13,color);
+      else ring(overlay,x,y,2.6,color);
+    }
+  }
+  if (el("detections").checked && el("show-rejected").checked) {
+    for (const [key,result] of Object.entries(shot.rejectedDetections ?? {})) {
+      const time = Number(key);
+      if (result.center && (trail || relevant([time])))
+        ring(overlay,...result.center,frame===time ? 9 : 4,"#ff8da1");
+    }
+  }
+  const showSavedContact = selectedStage?.label === "Saved trajectory";
+  if (showSavedContact && shot.impact && el("fit").checked && (trail || Math.abs(nearestFrame(shot.impact.seconds)-frame)<26))
+    ring(overlay,...shot.impact.imagePx,7,yellow);
+  if(showSavedContact&&shot.predictedImpact&&el("fit").checked&&(trail||Math.abs(nearestFrame(shot.predictedImpact.seconds)-frame)<26)){
+    const [x,y]=shot.predictedImpact.imagePx;
+    overlay.setLineDash([3,3]);
+    ring(overlay,position(x,10,1270),position(y,10,710),7,"#d0a5ff");
+    overlay.setLineDash([]);
+  }
+  if(el("fit").checked)for(const candidate of shot.diagnostic?.candidates??[]){
+    if(trail||Math.abs(candidate.frame-frame)<12)ring(overlay,...candidate.imagePx,7,"#ff9d78");
+  }
+  el("seek").value=frame;
+  const {first,last} = shotFrameRange;
+  el("shot-seek").value=position(frame,first,last);
+  const playhead = el("audio-playhead");
+  if (playhead) {
+    playhead.hidden = frame<first || frame>last;
+    playhead.style.left = `${100*(frame-first)/Math.max(1,last-first)}%`;
+    el("audio-lane").setAttribute("aria-valuenow", frame);
+  }
+  el("shot-time").value=frame<first || frame>last
+    ? `Frame ${frame.toLocaleString()} · outside selected shot`
+    : `${frame-first+1} / ${last-first+1} · frame ${frame.toLocaleString()}`;
+  el("time").value=number((run.pts[frame]-run.pts[0])/1e6,3)+" s · frame "+frame.toLocaleString();
+  drawPlan(shot,selectedStage);
+  if (video.paused) drawObservedCrop();
+  if (hoverCrop) drawObservedCrop(hoverCrop,hoverFrame,"hover-crop","hover-note");
+}
+function update(mediaTime) {
+  if (!run || video.readyState<1 || video.seeking) return;
+  const previousFrame=frame;
+  frame = nearestFrame(mediaTime);
+  if (!video.paused&&filter.value==="all") {
+    const index = position(lowerBound(run.shots, frame+36, s=>s.eventFrame)-1,0,run.shots.length-1);
+    if (index !== shotIndex) selectShot(index,false);
+  }
+  if (frame!==previousFrame) focusFrameDetection(run.shots[shotIndex]);
+  draw();
+}
+function tick() {
+  if ("requestVideoFrameCallback" in video) {
+    request = video.requestVideoFrameCallback((_,metadata)=>{
+      update(metadata.mediaTime);
+      tick();
+    });
+  }
+}
+async function selectRun(index,options={}) {
+  const current = ++generation;
+  frameFocusShot=null;frameFocusDetection=null;lastFocusedFrame=null;
+  hasSeenReviewFrame=false;hasAutoZoomedToDetection=false;
+  Object.assign(zoom,{scale:1,x:0,y:0});
+  applyZoomTransform();
+  el("inspect-close").click();
+  setRunLoading(true);
+  const spec = review.runs[index];
+  const item = document.createElement("script");
+  item.src=spec.script;
+  try {
+    await new Promise((resolve,reject)=>{
+      item.onload=resolve;
+      item.onerror=()=>reject(new Error("Could not load recording data."));
+      document.head.append(item);
+    });
+    if (current!==generation) return;
+    run=window.currentDrillRecording;
+    if (run.run!==spec.run) throw new Error("Recording data did not match selection.");
+    // Candidate proposals are the detector output for this review. Linked
+    // observations are retained only as an optional reference layer; temporal
+    // association is intentionally left to the later RANSAC stage.
+    const hasUnlinkedProposals = run.shots.some(shot=>shot.candidateProposals?.length);
+    el("detections").checked = !hasUnlinkedProposals;
+    el("detector-proposals").checked = hasUnlinkedProposals;
+    el("error").hidden=true;
+    if (request!==null) video.cancelVideoFrameCallback(request);
+    video.pause();
+    video.poster=run.background;
+    pendingSeek=options;
+    const workspaceView=location.pathname.match(/^\/view\/[\w-]+\//)?.[0];
+    const mediaUrl=path=>workspaceView
+      ? workspaceView+"recordings/"+encodeURIComponent(run.run)+"/"+encodeURIComponent(path.split("/").pop())
+      : path;
+    video.src=mediaUrl(run.mp4);
+    video.playbackRate=Number(el("speed").value);
+    frame=0;
+    el("seek").max=run.frames-1;
+    el("audio").href=mediaUrl(run.wav);
+    refreshShotOptions();
+    text("run-details",[
+      ["Full capture",number(run.seconds,1)+" s"],
+      ["Frames",run.frames.toLocaleString()],
+      ["Camera intrinsics",run.intrinsicsLabel || "Recording calibration"],
+      ...(run.refinementNoiseSchedule ? [["Refinement scale",run.refinementNoiseSchedule.map(s=>s.scalePx).join(" → ")+" px"],
+        ["Evaluation cap by stage",run.refinementNoiseSchedule.map(s=>s.maxEvaluations).join(" / ")]] : []),
+      ...(run.refinementSettings ? [["Refinement",run.refinementSettings.strategy],
+        ["Passes / noise floor",`${run.refinementSettings.passes} / ${run.refinementSettings.noiseFloorPx} px`]] : []),
+      ["Tracked shots",String(run.events-(run.status.no_track??0)-(run.status.misfire??0))
+        +" / "+(run.events-(run.status.misfire??0))],
+      ["Table bounce fits",String((run.status.table_bounce??0)+(run.status.table_bounce_short_rebound??0))],
+      ["Fitted table markings RMS",number(run.tableLineRmsPx,1)+" px"],
+      ["Saved pose markings RMS",number(run.savedPoseLineRmsPx,1)+" px"]
+    ]);
+    const requestedShot=selectable.find(i=>String(run.shots[i].number)===options.shot);
+    const index=requestedShot??(options.last?selectable.at(-1):selectable[0]);
+    const hasStills=Boolean(run.shots[index].frameImages);
+    if (hasStills) setRunLoading(false);
+    selectShot(index,hasStills);
+    if (hasStills) {
+      const requested = options.frame;
+      if (requested!=null && /^\d+$/.test(requested)) {
+        seekTo(Number(requested));
+        inspectDetection(Number(requested),true);
+      }
+      pendingSeek=null;
+    }
+    tick();
+  } catch (error) {
+    if(current!==generation)return;
+    setRunLoading(false);
+    el("error").textContent=error.message;
+    el("error").hidden=false;
+  } finally {
+    item.remove();
+  }
+}
+video.addEventListener("loadedmetadata",()=>{
+  const options=pendingSeek;
+  pendingSeek=null;
+  setRunLoading(false);
+  if (!options) {seekTo(frame);return;}
+  const shot=selectable.find(index=>String(run.shots[index].number)===options.shot);
+  selectShot(shot??(options.last?selectable.at(-1):selectable[0]));
+  const requested=options.frame??null;
+  if(requested!==null&&/^\d+$/.test(requested)){
+    seekTo(Number(requested));
+    inspectDetection(Number(requested),true);
+  }
+});
+video.addEventListener("seeked",()=>update(video.currentTime));
+video.addEventListener("timeupdate",()=>{if (!("requestVideoFrameCallback" in video)) update(video.currentTime);});
+video.addEventListener("play",()=>{el("play").textContent="Pause";draw();});
+video.addEventListener("pause",()=>{el("play").textContent="Play";draw();});
+video.addEventListener("error",()=>{
+  setRunLoading(false);
+  el("error").textContent=run?.shots[shotIndex]?.frameImages
+    ? "Video playback unavailable. Use Shot frame to browse the recorded images."
+    : "Video unavailable. Keep this review next to its original dataset folder.";
+  el("error").hidden=false;
+  draw();
+});
+function detectionAtPointer(event) {
+  if(!run||loadingRun||!el("detections").checked)return;
+  const bounds=video.getBoundingClientRect();
+  const x=(event.clientX-bounds.left)*1280/bounds.width;
+  const y=(event.clientY-bounds.top)*720/bounds.height;
+  const trail=el("trail").checked&&video.paused;
+  const shot=run.shots[shotIndex];
+  const visibleFit = el("hide-unmatched").checked
+    ? new Map([...(selectedStage?.path ?? shot.fit),...visibleReboundExtension(shot)].map(row=>[row[0],row])) : null;
+  let match,distance=12*1280/bounds.width;
+  if (el("detection-groups").checked) for (const [f,primary] of ransacDetections) {
+    if (!primary.alternatives?.length || (!trail && Math.abs(f-frame)>24)) continue;
+    for (const [slot,candidate] of [primary,...primary.alternatives].entries()) {
+      const d=Math.hypot(candidate.x-x,candidate.y-y);
+      if (d<distance) {match=[f,candidate.x,candidate.y,slot];distance=d;}
+    }
+  }
+  for(const point of run.shots[shotIndex].detections){
+    if(!trail&&(point[0]>frame||point[0]<frame-24))continue;
+    if (visibleFit) {
+      const projected = visibleFit.get(point[0]);
+      if (!projected || (selectedStage.gatePx && Math.hypot(point[1]-projected[1],point[2]-projected[2])>=selectedStage.gatePx))
+        continue;
+    }
+    const d=Math.hypot(point[1]-x,point[2]-y);
+    if(d<distance){match=point;distance=d;}
+  }
+  return match;
+}
+function refinedDetectionAtPointer(event) {
+  if(!run||loadingRun||!el("detector-proposals").checked)return null;
+  const bounds=video.getBoundingClientRect();
+  const x=(event.clientX-bounds.left)*1280/bounds.width;
+  const y=(event.clientY-bounds.top)*720/bounds.height;
+  const trail=el("trail").checked&&video.paused;
+  let best=null, bestRadius=Infinity;
+  for (const row of run.shots[shotIndex].refinementEllipses ?? []) {
+    const [sample,cx,cy,diameter,blur,angle]=row;
+    if (!trail && Math.abs(sample-frame)>24) continue;
+    const dx=x-cx,dy=y-cy,cos=Math.cos(angle),sin=Math.sin(angle);
+    const u=cos*dx+sin*dy,v=-sin*dx+cos*dy;
+    const rx=Math.max(1,(diameter+blur)/2),ry=Math.max(1,diameter/2);
+    const radius=Math.sqrt((u/rx)**2+(v/ry)**2);
+    if (radius<=1.65 && radius<bestRadius) {
+      best=[sample,cx,cy];
+      bestRadius=radius;
+    }
+  }
+  return best;
+}
+video.addEventListener("pointermove",event=>{
+  if (!video.paused || pan) return;
+  const refined=refinedDetectionAtPointer(event);
+  video.style.cursor=refined ? "pointer" : zoom.scale>1 ? "grab" : "default";
+  if (refined) {previewDetection(refined[0]);return;}
+  const match=detectionAtPointer(event);
+  if (match) previewDetection(match[0]);
+});
+video.addEventListener("pointerleave",()=>{
+  video.style.cursor=zoom.scale>1 ? "grab" : "default";
+});
+video.addEventListener("click",event=>{
+  if(suppressClick){suppressClick=false;return;}
+  const refined=refinedDetectionAtPointer(event);
+  if(refined){video.pause();seekTo(refined[0]);inspectDetection(refined[0],true);return;}
+  const match=detectionAtPointer(event);
+  if(match){video.pause();seekTo(match[0]);inspectDetection(match[0],true,match.length===4?match[3]:null);}
+});
+el("play").onclick=()=>video.paused?video.play().catch(error=>{el("error").textContent=error.message;el("error").hidden=false;}):video.pause();
+el("shot-seek").oninput=()=>{
+  if (!shotFrameRange || loadingRun) return;
+  video.pause();
+  seekTo(position(Number(el("shot-seek").value),shotFrameRange.first,shotFrameRange.last));
+};
+el("seek").oninput=()=>{video.pause();const target=Number(el("seek").value);if(run&&filter.value==="all"){const i=position(lowerBound(run.shots,target+36,s=>s.eventFrame)-1,0,run.shots.length-1);if(i!==shotIndex)selectShot(i,false);}seekTo(target);};
+el("audio-lane").onclick=event=>{
+  if (!shotFrameRange) return;
+  const rect=el("audio-lane").getBoundingClientRect();
+  const fraction=position((event.clientX-rect.left)/Math.max(1,rect.width),0,1);
+  video.pause();
+  seekTo(Math.round(shotFrameRange.first+fraction*(shotFrameRange.last-shotFrameRange.first)));
+};
+el("audio-lane").onkeydown=event=>{
+  if (!shotFrameRange || !["ArrowLeft","ArrowRight","Home","End"].includes(event.key)) return;
+  event.preventDefault();
+  const next=event.key==="Home"?shotFrameRange.first:event.key==="End"?shotFrameRange.last:frame+(event.key==="ArrowRight"?1:-1);
+  video.pause();
+  seekTo(next);
+};
+el("back").onclick=()=>{video.pause();seekTo(frame-1);};
+el("forward").onclick=()=>{video.pause();seekTo(frame+1);};
+el("previous").onclick=()=>stepShot(-1);
+el("next").onclick=()=>stepShot(1);
+el("shot").onchange=event=>selectShot(Number(event.target.value));
+document.addEventListener("keydown",event=>{
+  if(["INPUT","SELECT","VIDEO"].includes(event.target.tagName)||event.altKey||event.ctrlKey||event.metaKey)return;
+  if(event.key==="ArrowLeft"||event.key==="ArrowRight"){
+    event.preventDefault();
+    stepShot(event.key==="ArrowLeft"?-1:1);
+  }
+});
+el("recording").onchange=event=>selectRun(event.target.selectedIndex);
+filter.onchange=()=>{
+  refreshRunOptions();
+  if(!run)return;
+  const current=el("recording").selectedIndex;
+  const available=matchingRuns().filter(row=>row.count);
+  if(!available.length)return;
+  if(!available.some(row=>row.index===current)){
+    el("recording").selectedIndex=available[0].index;
+    selectRun(available[0].index);
+  }else{
+    refreshShotOptions();
+    selectShot(selectable.includes(shotIndex)?shotIndex:selectable[0]);
+  }
+};
+el("speed").onchange=()=>{video.playbackRate=Number(el("speed").value);};
+for (const id of ["table","detections","detector-proposals","fit","trail","rebound-extension","detection-color","residual-vectors","hide-unmatched","show-gate","show-rejected","audio-overlay","refinement-matches"]) el(id).onchange=draw;
+el("detector-proposals").addEventListener("change",()=>{
+  drawObservedCrop();
+  if (hoverCrop) drawObservedCrop(hoverCrop,hoverFrame,"hover-crop","hover-note");
+});
+el("residual-scale").oninput=draw;
+el("refinement-match-size").oninput=draw;
+el("refinement").oninput=()=>{
+  video.pause();
+  updateRefinement(displayedShot);
+  draw();
+};
+el("refinement-final").onclick=()=>{
+  el("refinement").value=el("refinement").max;
+  el("refinement").oninput();
+};
+for (const [id,delta] of [["refinement-prev",-1],["refinement-next",1]]) {
+  el(id).onclick=()=>{
+    const slider=el("refinement");
+    slider.value=position(Number(slider.value)+delta,0,Number(slider.max));
+    slider.oninput();
+  };
+}
+el("ransac-rank").oninput=()=>{video.pause();showRansac();};
+el("open-ransac").onclick=openRansacPanel;
+for (const [id,delta] of [["ransac-prev",-1],["ransac-next",1]]) {
+  el(id).onclick=()=>{
+    const slider=el("ransac-rank");
+    slider.value=position(Number(slider.value)+delta,0,Number(slider.max));
+    slider.oninput();
+  };
+}
+el("ransac-impact").onclick=()=>{
+  const result=currentRansac();
+  if (result) {video.pause();seekTo(result.candidate.impactFrame);}
+};
+el("ransac-variant").oninput=()=>{setRansacVariantDefaults();rankRansac();};
+for (const id of ["metric","sigma","gate","quality","audio","size","lighting"]) el("ransac-"+id).oninput=()=>rankRansac(true);
+for (const id of ["visible","observations","covariance"]) el("ransac-"+id).onchange=draw;
+el("detection-groups").onchange=draw;
+el("covariance-scale").oninput=draw;
+el("recording").replaceChildren(...review.runs.map((spec,index)=>new Option(
+  "Run "+(index+1)+" · "+spec.events+" shots · "+new Date(spec.recorded).toLocaleTimeString("sv-SE",{timeZone:"Europe/Stockholm",hour:"2-digit",minute:"2-digit"}),String(index))));
+el("speed").value="0.25";
+const requestedRun=review.runs.findIndex(spec=>spec.run.split("-")[2]===query.get("run"));
+refreshRunOptions();
+const available=matchingRuns().filter(row=>row.count);
+const preferred=requestedRun>=0?requestedRun:filter.value==="all"?Math.min(1,review.runs.length-1):available[0]?.index;
+const initialRun=available.some(row=>row.index===preferred)?preferred:available[0]?.index;
+el("recording").selectedIndex=initialRun;
+if(initialRun!==undefined)selectRun(initialRun,{shot:query.get("shot"),frame:query.get("frame")});
+</script>
+</html>

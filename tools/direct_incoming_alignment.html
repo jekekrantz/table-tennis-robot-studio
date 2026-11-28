@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Incoming flight refinement</title>
+<style>
+body { background: #161a1e; color: #eff4f6; font: 16px system-ui; max-width: 1120px; margin: 1.5rem auto; padding: 0 1rem }
+select, input { font: inherit; margin: .4rem }
+input { width: min(70vw, 600px); vertical-align: middle }
+img { max-width: 100%; display: block }
+#sheet { width: min(100%, 880px); image-rendering: pixelated }
+.labels { display: grid; width: min(100%, 880px); grid-template-columns: repeat(4, 1fr); font-size: .88rem; margin: .4rem 0 }
+#trajectory-view { position: relative; width: min(100%, 880px) }
+#trajectory, #crop-overlay { width: 100% }
+#crop-overlay { position: absolute; inset: 0; height: 100%; pointer-events: none }
+#crop-box { fill: none; stroke: #ffe7a1; stroke-width: 1.5; vector-effect: non-scaling-stroke }
+strong { color: #ffe7a1 }
+</style>
+<h1>Incoming flight refinement</h1>
+<label>Shot <select id="shots"></select></label>
+<label>Pyramid resolution <select id="level"><option value="4">Quarter</option><option value="2">Half</option><option value="1">Full</option><option value="final" selected>Initializer to final</option></select></label>
+<p id="cost"></p>
+<label>Frame <input id="slider" type="range" min="0" value="0" aria-label="Frame"></label><output id="frame"></output>
+<div class="labels"><span>Observed</span><span>Corrected background</span><span>Observed − background</span><span>Prediction before</span></div>
+<img id="sheet" alt="Photometric patches before and after alignment">
+<div class="labels"><span>Prediction after</span><span>Residual before</span><span>Residual after</span><span>Ball occlusion</span></div>
+<p>Residual and foreground midgray is zero, range ±64 luminance. Every patch comparison uses the same crop.</p>
+<p><span style="color:#ffbe32">Initial flight</span> · <span style="color:#37e1ff">Refined flight</span></p>
+<div id="trajectory-view">
+  <img id="trajectory" alt="Initial and refined trajectory over the mean background">
+  <svg id="crop-overlay" aria-hidden="true"><rect id="crop-box"/></svg>
+</div>
+<script type="module">
+const shots = document.querySelector('#shots'), level = document.querySelector('#level')
+const slider = document.querySelector('#slider'), frame = document.querySelector('#frame')
+const sheet = document.querySelector('#sheet'), cost = document.querySelector('#cost')
+const trajectory = document.querySelector('#trajectory')
+const crop = document.querySelector('#crop-box')
+trajectory.addEventListener('load', () => {
+  document.querySelector('#crop-overlay').setAttribute('viewBox',
+    '0 0 ' + trajectory.naturalWidth + ' ' + trajectory.naturalHeight)
+})
+const json = async url => {
+  const response = await fetch(url)
+  if (!response.ok) throw Error(url + ' returned ' + response.status)
+  return response.json()
+}
+let rows = [], folder, generation = 0
+function showFrame() {
+  const item = rows[Number(slider.value)]
+  if (!item) return
+  const [x0, y0, x1, y1] = item.roi
+  for (const [key, value] of Object.entries({x:x0, y:y0, width:x1-x0, height:y1-y0})) {
+    crop.setAttribute(key, value)
+  }
+  sheet.src = folder + '/frame-' + String(item.frame).padStart(6, '0') + '.png'
+  frame.textContent = 'Frame ' + item.frame + ' · summed residual ' +
+    item.sadY.map(y => y.toFixed(0)).join(' → ') + ' Y across ' + item.pixels + ' pixels (native)'
+}
+async function select() {
+  const request = ++generation
+  const shot = summary.shots.find(item => item.shot === shots.value)
+  const isFinal = level.value === 'final'
+  const downsample = isFinal ? 1 : Number(level.value)
+  const nextFolder = shot.shot + '/' + (isFinal ? 'final' : 'level-' + downsample)
+  const frames = await json(nextFolder + '/frames.json')
+  if (request !== generation) return
+  rows = frames
+  folder = nextFolder
+  slider.max = rows.length - 1
+  showFrame()
+  const stage = shot.stages.find(item => item.downsample === downsample)
+  const [before, after] = isFinal ? [shot.before, shot.after] :
+    [stage.before, stage.accepted ? stage.candidate : stage.before]
+  const footprint = isFinal ? shot.footprint : stage.footprint
+  const patchCost = footprint ? ' · Ball + 2 px mean absolute residual ' +
+    footprint.sadY.map(y => (y / footprint.pixels).toFixed(2)).join(' → ') + ' Y' : ''
+  cost.textContent = 'Noise-weighted image cost ' + before.pixelCost.toFixed(1) + ' → ' +
+    after.pixelCost.toFixed(1) + ' · ' + shot.frames + ' incoming frames' +
+    (isFinal ? ' · initializer to final' : '')
+  trajectory.src = shot.shot + '/trajectory.png'
+  slider.focus()
+}
+const summary = await json('summary.json')
+for (const item of summary.shots) shots.add(new Option(item.shot, item.shot))
+const target = location.hash.slice(1)
+if ([...shots.options].some(option => option.value === target)) shots.value = target
+for (const control of [shots, level]) control.addEventListener('change', () => {
+  location.hash = shots.value
+  select().catch(error => cost.textContent = error.message)
+})
+slider.addEventListener('input', showFrame)
+await select()
+</script>
+</html>
