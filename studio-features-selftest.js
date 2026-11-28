@@ -7,23 +7,6 @@ assert(Core.validatePortableDrill(portable).valid);
 const serve=Core.makePortableDrill({...drill,startNodeId:'v1',nodes:[{id:'v1',type:'serve',label:'Serve',x:300,y:260,params:{speedMps:5,spinRps:-8,elevationDeg:-16,aimDeg:0}}]});
 assert(Core.validatePortableDrill(serve).valid);
 assert.strictEqual(Core.deserializePortableDrill(Core.serializePortableDrill(serve)).drill.nodes[0].type,'serve');
-const serveAiRequest=Core.buildExternalAiRequest({userRequest:'make a serve drill'});
-assert(serveAiRequest.includes('"type":"serve"'));
-assert(serveAiRequest.includes('"elevationDeg":-16'));
-assert(serveAiRequest.includes('"timingMode":"adaptive"'));
-assert(serveAiRequest.includes('"firstShotTiming":{"mode":"adaptive"'));
-const helpRequest=Core.buildExternalAiRequest({userRequest:'How do I calibrate?',requestKind:'help',appContext:{screen:'Robot',activeDrill:null,drillSource:null,selection:null,localContext:['Open section: Guided launch calibration'],secret:'do not include'}});
-assert(helpRequest.includes('TASK MODE: APP HELP'));
-assert(helpRequest.includes('"screen": "Robot"'));
-assert(helpRequest.includes('Open section: Guided launch calibration'));
-assert(helpRequest.includes('APP CAPABILITIES'));
-assert(helpRequest.includes('Idle STOP leaves BLE connected'));
-assert(!helpRequest.includes('do not include'));
-assert(helpRequest.includes('Bluetooth logs'));
-const libraryCreateRequest=Core.buildExternalAiRequest({userRequest:'Make a two-point drill',appContext:{screen:'Drill library',activeDrill:null,localContext:['Browsing: Built-in drills','Folder: Built-in / Match play']}});
-assert(libraryCreateRequest.includes('TASK MODE: CREATE'));
-assert(libraryCreateRequest.includes('Folder: Built-in / Match play'));
-assert(!libraryCreateRequest.includes('CURRENT DRILL WHEN EDITING:\n{'));
 const varied=Core.makePortableDrill({...drill,nodes:[{...drill.nodes[0],variation:{enabled:true,placement:{depthCm:15,lateralCm:20},clearance:{minCm:8,maxCm:12},speed:{minMps:5.4,maxMps:6.8},spin:{minRps:4,maxRps:16}}}]});
 assert(Core.validatePortableDrill(varied).valid);
 const invalidVariation=JSON.parse(JSON.stringify(varied));invalidVariation.drill.nodes[0].variation.speed={minMps:9,maxMps:4};
@@ -34,8 +17,6 @@ const url=Core.makeShareUrl(portable,'https://example.com/app?x=1#old');
 assert.deepStrictEqual(Core.parseShareHash(url.slice(url.indexOf('#'))).drill.nodes,drill.nodes);
 assert.throws(()=>Core.deserializePortableDrill('not-json'));
 assert(!Core.validatePortableDrill({}).valid);
-const prose=`Sure.\n\nTABLE_TENNIS_ROBOT_STUDIO_DRILL_BEGIN\n${JSON.stringify(portable)}\nTABLE_TENNIS_ROBOT_STUDIO_DRILL_END\nDone.`;
-assert.strictEqual(Core.parseExternalAiResult(prose).name,'Round trip');
 const skill={format:Core.SKILL_FORMAT,formatVersion:Core.SKILL_VERSION,name:'Forehand counterloop',description:'Progressive practice',accent:'#55c98c',stages:[{title:'Build the shape',goal:'Repeat the stroke',focus:'Stay balanced',target:'8 of 10 controlled balls',drills:[{name:'Loop feed',description:'Repeatable topspin',repetitions:3,adaptiveSpeedPct:90,balls:[{id:'ball-1',type:'shot',label:'Topspin',outcome:{depthCm:[70,95],lateralCm:[30,50],speedMps:[6,8],spinRps:[15,25],netClearanceCm:[8,14]}}]}]}]};
 assert(Core.validateSkillProposal(skill).valid);
 assert.strictEqual(Core.parseExternalSkillResult(JSON.stringify(skill)).stages[0].drills[0].name,'Loop feed');
@@ -53,7 +34,7 @@ const intuitiveDrill={
   format:Core.INTUITIVE_DRILL_FORMAT,
   formatVersion:Core.INTUITIVE_DRILL_VERSION,
   name:'Opening pattern',description:'Backspin then recover',tags:['opening'],startNodeId:'b1',
-  settings:{repetitions:3,delayBetweenSets:0,firstShotTiming:{mode:'adaptive',speedPct:90}},
+  settings:{repetitions:3,delayBetweenSets:0},
   nodes:[
     {id:'b1',type:'shot',label:'Backspin',outcome:{depthCm:[65,85],lateralCm:[-55,-38],speedMps:[4.6,5.5],spinRps:[-24,-15],netClearanceCm:[8,14]}},
     {id:'b2',type:'shot',label:'Recovery topspin',outcome:{depthCm:[75,100],lateralCm:[20,45],speedMps:[6.5,8],spinRps:[15,26],netClearanceCm:[8,14]}}

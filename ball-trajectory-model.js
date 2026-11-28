@@ -70,24 +70,32 @@
     return clamp(rowValue(right) + ratio * (rowValue(right) - rowValue(left)), .15, .9) * calibration.physics.dragScale;
   }
 
-  function magnusRowValue(row, omegaMagnitude) {
-    return Math.max(0, omegaMagnitude <= row.omegaBreak
-      ? row.m * omegaMagnitude + row.s
+  function magnusRowValue(row, omegaMagnitude, blendWidth) {
+    const delta = omegaMagnitude - row.omegaBreak;
+    if (Math.abs(delta) < blendWidth) {
+      const linear = row.m * omegaMagnitude + row.s;
+      const quadratic = row.a * omegaMagnitude * omegaMagnitude + row.b * omegaMagnitude + row.c;
+      const t = .5 + delta / (2 * blendWidth);
+      return Math.max(0, linear + (quadratic - linear) * t * t * (3 - 2 * t));
+    }
+    return Math.max(0, delta <= 0 ? row.m * omegaMagnitude + row.s
       : row.a * omegaMagnitude * omegaMagnitude + row.b * omegaMagnitude + row.c);
   }
 
   function magnusCoefficientAt(speed, omegaMagnitude, calibration) {
+    const blendWidth = calibration.physics.magnusBreakpointBlendRadPerSec ?? 0;
     const clippedSpeed = clamp(speed, MAGNUS_ROWS[0].speed, MAGNUS_ROWS.at(-1).speed);
-    if (clippedSpeed <= MAGNUS_ROWS[0].speed) return magnusRowValue(MAGNUS_ROWS[0], omegaMagnitude) * calibration.physics.magnusScale;
+    if (clippedSpeed <= MAGNUS_ROWS[0].speed) return magnusRowValue(MAGNUS_ROWS[0], omegaMagnitude, blendWidth) * calibration.physics.magnusScale;
     for (let index = 1; index < MAGNUS_ROWS.length; index += 1) {
       const right = MAGNUS_ROWS[index], left = MAGNUS_ROWS[index - 1];
       if (clippedSpeed <= right.speed) {
         const ratio = (clippedSpeed - left.speed) / (right.speed - left.speed || 1);
-        return Math.max(0, magnusRowValue(left, omegaMagnitude)
-          + ratio * (magnusRowValue(right, omegaMagnitude) - magnusRowValue(left, omegaMagnitude))) * calibration.physics.magnusScale;
+        const leftValue = magnusRowValue(left, omegaMagnitude, blendWidth);
+        const rightValue = magnusRowValue(right, omegaMagnitude, blendWidth);
+        return Math.max(0, leftValue + ratio * (rightValue - leftValue)) * calibration.physics.magnusScale;
       }
     }
-    return magnusRowValue(MAGNUS_ROWS.at(-1), omegaMagnitude) * calibration.physics.magnusScale;
+    return magnusRowValue(MAGNUS_ROWS.at(-1), omegaMagnitude, blendWidth) * calibration.physics.magnusScale;
   }
 
   function aerodynamicState(velocity, omega, calibration) {

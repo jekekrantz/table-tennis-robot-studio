@@ -34,13 +34,13 @@ assert.strictEqual(pacedOnce, 2.4, 'the authored delay must receive Pace exactly
 assert.notStrictEqual(pacedOnce, Adjustments.delayWithPace(pacedOnce, { pacePct: -50 }), 'a second Pace pass would regress live timing');
 assert(!app.includes('Tuning queued for the next sequence buffer'));
 assert(app.includes('variationApplied'));
-assert(app.includes('No valid shot exists inside the requested position, clearance, speed, and spin intervals.'));
 assert(app.includes('feasibleSamples: variationFeasibleSamples'));
 assert(app.includes('ShotVariation.sample'));
 assert(app.includes('the next ball is loaded into one running Nova slot after each ball event'));
 assert(app.includes('options.purpose === "balanced-dataset" ? "Record dataset" : "Play drill"'));
 assert(app.includes('exportGuidedMeasurements'));
 assert(app.includes('Copy this drill to edit it?'));
+assert(app.includes('timingMode: "manual", autoSpeedPct: 100'), 'saved effective drills must retain explicit current-format timing fields');
 assert(ble.includes('emergencyShutdown()'));
 assert(ble.includes('best-effort STOP queued'));
 assert(ble.includes('waitForBallEvent('));
@@ -104,6 +104,16 @@ const manualRebuilt=timingRuntime.timingApi.rebuildPlaybackBatchForLiveTuning(ma
 assert.strictEqual(manualPlan.batches[0].shots[0].desiredDelay, 2.4);
 assert.strictEqual(manualRebuilt.shots[0].desiredDelay, 2.4, 'live rebuild must not apply Pace twice');
 
+const variedShotParams = timingRuntime.variedShotParams;
+timingRuntime.variedShotParams = () => ({ params:null, error:'Could not solve a varied landing.' });
+for (const mode of ['outcome', 'launch']) {
+  assert.throws(() => timingRuntime.timingApi.buildRobotExecutionPlan({
+    shots:[{ ...manualShot, variation:{ enabled:true, mode } }],
+    warnings:[],
+  }), /Could not solve a varied landing/, `an unresolved ${mode} sample must not send the nominal ball`);
+}
+timingRuntime.variedShotParams = variedShotParams;
+
 timingRuntime.liveTuning={ pacePct:0 };
 const adaptiveShots=[
   { label:'A', nodeType:'shot', params:{ contact:{ x:2.2, y:-.2, z:.25, t:.6, speedMps:7, spinRps:20 } }, delayBefore:0, timingBefore:{ mode:'adaptive', speedPct:100 } },
@@ -125,4 +135,56 @@ const expectedAdaptive=AdaptiveTiming.delaySeconds({
 });
 assert.strictEqual(rebuiltShot.timingMode, 'adaptive');
 assert(Math.abs(rebuiltShot.desiredDelay - expectedAdaptive * 2) < 1e-9, 'retuned adaptive delay must use the preceding actual contact and apply Pace once');
+
+const graphDrills = new Map();
+Object.assign(timingRuntime, {
+  structuredClone,
+  MAX_TRANSITIONS: 1000,
+  getDrill: id => graphDrills.get(id),
+  getNode: (drill, id) => drill.nodes.find(node => node.id === id),
+  outgoing: (drill, id) => drill.edges.filter(edge => edge.source === id),
+  edgeForSlot: (drill, id, slot) => drill.edges.find(edge => edge.source === id && edge.sourceSlot === slot),
+  isBallNode: node => node?.type === 'shot',
+  adaptiveTimingSpec: speedPct => ({ mode:'adaptive', speedPct }),
+});
+const compilerStart = app.indexOf('  function timingSpecForEdge(');
+const compilerEnd = app.indexOf('  function robotShotPreflight(', compilerStart);
+vm.runInContext(`${app.slice(compilerStart, compilerEnd)}\nglobalThis.compileRobotSet = compileRobotSet;`, timingRuntime);
+
+const shotNode = { id:'shot', type:'shot', label:'Shot', params:manualShot.params };
+const repeatNode = { id:'repeat', type:'counter', startCount:100, clearOnNodeIds:[] };
+const defaultTiming = { timingMode:'adaptive', autoSpeedPct:100, delaySeconds:0 };
+const loopExit = { ...defaultTiming, source:'repeat', sourceSlot:'A', target:'shot' };
+const finishShot = { ...shotNode, id:'finish' };
+const loop = { id:'loop', startNodeId:'shot', nodes:[shotNode, repeatNode], edges:[] };
+const flat = {
+  id:'flat', startNodeId:'ball-0',
+  nodes:Array.from({ length:101 }, (_, i) => ({ ...shotNode, id:`ball-${i}` })),
+  edges:[],
+};
+graphDrills.set(loop.id, loop);
+graphDrills.set(flat.id, flat);
+timingRuntime.contactOffsetY = 0;
+const compile = drill => timingRuntime.compileRobotSet(drill.id);
+const planTiming = compiled => Array.from(timingRuntime.timingApi.buildRobotExecutionPlan(compiled, { maxBatchSize:1 }).batches,
+  batch => [batch.shots[0].desiredDelay, batch.shots[0].frequencyHz, batch.hostDelayBefore]);
+for (const timing of [defaultTiming, { timingMode:'adaptive', autoSpeedPct:135 }, { timingMode:'manual', delaySeconds:1.2 }]) {
+  loop.edges = [{ ...timing, source:'shot', target:'repeat' }, loopExit];
+  flat.edges = flat.nodes.slice(0, -1).map((node, i) => ({ ...timing, source:node.id, target:flat.nodes[i + 1].id }));
+  const compiled = compile(loop);
+  assert.strictEqual(compiled.shots.length, 101);
+  assert.strictEqual(compiled.trailingDelay, 0, 'implicit END must not add an extra pause after the last ball');
+  assert.strictEqual(compiled.trailingTiming, null);
+  assert.deepStrictEqual(planTiming(compiled), planTiming(compile(flat)));
+  loop.nodes.push(finishShot);
+  loop.edges.push({ ...defaultTiming, source:'repeat', sourceSlot:'B', target:'finish' });
+  const finished = compile(loop);
+  assert.strictEqual(finished.shots.length, 102);
+  assert.deepStrictEqual(finished.shots.at(-1).timingBefore, compiled.shots.at(-1).timingBefore);
+  loop.nodes.pop();
+  loop.edges.pop();
+}
+loopExit.timingMode = 'manual';
+loopExit.delaySeconds = 1.8;
+assert.strictEqual(compile(loop).shots[1].timingBefore.delaySeconds, 1.8, 'explicit Repeat edge timing replaces the incoming interval');
 console.log('PASS continuous playback / connection / shutdown source invariants');

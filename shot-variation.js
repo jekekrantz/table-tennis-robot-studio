@@ -104,31 +104,41 @@
     return value >= range[0] - 1e-9 && value <= range[1] + 1e-9;
   }
 
-  function seedInside(seed, variation, baseOutcome, table) {
-    if (!seed?.params || !Array.isArray(seed.outcome) || seed.outcome.length !== 3) return false;
-    if (!CONTROL_KEYS.every(key => Number.isFinite(Number(seed.params[key])))) return false;
-    if (!seed.outcome.every(Number.isFinite)) return false;
-    const controlRanges = {
+  function placementIncludes(values, placement, baseOutcome, table, toleranceM = 0) {
+    const within = (value, low, high) => {
+      const tolerance = low === high ? toleranceM : 0;
+      return inside(value, [low - tolerance, high + tolerance]);
+    };
+    if (Number.isFinite(placement.depthMinCm)) {
+      return within(values[0] - table.length / 2, placement.depthMinCm / 100, placement.depthMaxCm / 100)
+        && within(values[1], placement.lateralMinCm / 100, placement.lateralMaxCm / 100);
+    }
+    if (!baseOutcome) return false;
+    const radii = [placement.depthCm / 100, placement.lateralCm / 100];
+    return radii.reduce((sum, radius, index) => {
+      const delta = Math.abs(values[index] - baseOutcome[index]);
+      return sum + (radius ? (delta / radius) ** 2 : delta <= toleranceM + 1e-9 ? 0 : Infinity);
+    }, 0) <= 1 + 1e-9;
+  }
+
+  function controlRanges(variation) {
+    return {
       speedMps: [variation.speed.minMps, variation.speed.maxMps],
       spinRps: [variation.spin.minRps, variation.spin.maxRps],
       elevationDeg: [variation.launch.minElevationDeg, variation.launch.maxElevationDeg],
       aimDeg: [variation.launch.minAimDeg, variation.launch.maxAimDeg],
     };
-    if (!CONTROL_KEYS.every(key => inside(seed.params[key], controlRanges[key]))) return false;
-    if (variation.mode === "launch") return true;
-    const placement = variation.placement;
-    const rectangle = Number.isFinite(placement.depthMinCm);
-    const placementInside = rectangle
-      ? inside((seed.outcome[0] - table.length / 2) * 100, [placement.depthMinCm, placement.depthMaxCm])
-        && inside(seed.outcome[1] * 100, [placement.lateralMinCm, placement.lateralMaxCm])
-      : Boolean(baseOutcome) && ((seed.outcome[0] - baseOutcome[0]) / Math.max(.0001, placement.depthCm / 100)) ** 2
-        + ((seed.outcome[1] - baseOutcome[1]) / Math.max(.0001, placement.lateralCm / 100)) ** 2 <= 1 + 1e-9;
-    return placementInside && inside(seed.outcome[2] * 100, [variation.clearance.minCm, variation.clearance.maxCm]);
   }
 
-  function projectedRange(samples, getter) {
-    const values = samples.map(getter).filter(Number.isFinite);
-    return values.length ? [Math.min(...values), Math.max(...values)] : null;
+  function seedInside(seed, variation, baseOutcome, table) {
+    if (!seed?.params || !Array.isArray(seed.outcome) || seed.outcome.length !== 3) return false;
+    if (!CONTROL_KEYS.every(key => Number.isFinite(Number(seed.params[key])))) return false;
+    if (!seed.outcome.every(Number.isFinite)) return false;
+    const ranges = controlRanges(variation);
+    if (!CONTROL_KEYS.every(key => inside(seed.params[key], ranges[key]))) return false;
+    if (variation.mode === "launch") return true;
+    return placementIncludes(seed.outcome, variation.placement, baseOutcome, table)
+      && inside(seed.outcome[2] * 100, [variation.clearance.minCm, variation.clearance.maxCm]);
   }
 
   function determinant3(m) {
@@ -199,6 +209,14 @@
     return values.every((value, index) => value >= bounds[index][0] - 1e-9 && value <= bounds[index][1] + 1e-9);
   }
 
+  function distanceToBounds(point, direction, bounds) {
+    return direction.reduce((distance, component, index) => {
+      if (Math.abs(component) < 1e-9) return distance;
+      const limit = bounds[index][component > 0 ? 1 : 0];
+      return Math.min(distance, Math.max(0, (limit - point[index]) / component));
+    }, Infinity);
+  }
+
   function evaluateNormalized(prepared, normalized, evaluate) {
     prepared.evaluations += 1;
     const prediction = evaluate(paramsFromNormalized(prepared, normalized));
@@ -222,8 +240,11 @@
     const feasibleSamples = (Array.isArray(options.feasibleSamples) ? options.feasibleSamples : [])
       .filter(seed => seedInside(seed, variation, baseOutcome, table))
       .map(seed => ({ params: Object.fromEntries(CONTROL_KEYS.map(key => [key, Number(seed.params[key])])), outcome: seed.outcome.map(Number) }));
-    const feasibleControlRanges = Object.fromEntries(CONTROL_KEYS.map(key => [key, projectedRange(feasibleSamples, seed => seed.params[key])]));
-    const feasibleOutcomeRanges = [0, 1, 2].map(index => projectedRange(feasibleSamples, seed => seed.outcome[index]));
+    const nominalSeed = { params: baseParams, outcome: baseOutcome };
+    if (variation.mode === "launch" && seedInside(nominalSeed, variation, baseOutcome, table)) {
+      feasibleSamples.push(nominalSeed);
+    }
+    const controlLimits = controlRanges(variation);
     if (variation.mode === "launch") return {
       ok: true,
       baseParams: Object.fromEntries(CONTROL_KEYS.map(key => [key, finite(baseParams[key], 0)])),
@@ -231,13 +252,11 @@
       basePrediction,
       variation,
       feasibleSamples,
-      feasibleControlRanges,
-      feasibleOutcomeRanges,
+      controlLimits,
       evaluations: 1,
       preparationEvaluations: 1,
       preparedMs: (typeof performance !== "undefined" ? performance.now() : Date.now()) - started,
     };
-    if (!baseOutcome) return { ok: false, reason: "The nominal shot has no usable landing/net crossing." };
     const rectanglePlacement = Number.isFinite(variation.placement.depthMinCm);
     const speedHalfRange = Math.max(0.2, (variation.speed.maxMps - variation.speed.minMps) / 2);
     const spinHalfRange = Math.max(2, (variation.spin.maxRps - variation.spin.minRps) / 2);
@@ -248,17 +267,11 @@
       baseParams: Object.fromEntries(CONTROL_KEYS.map(key => [key, finite(baseParams[key], 0)])),
       baseOutcome,
       basePrediction,
+      table,
       variation,
       feasibleSamples,
-      feasibleControlRanges,
-      feasibleOutcomeRanges,
       controlScales: [speedHalfRange, spinHalfRange, elevationHalfRange, aimHalfRange],
-      controlLimits: {
-        speedMps: [variation.speed.minMps, variation.speed.maxMps],
-        spinRps: [variation.spin.minRps, variation.spin.maxRps],
-        elevationDeg: [variation.launch.minElevationDeg, variation.launch.maxElevationDeg],
-        aimDeg: [variation.launch.minAimDeg, variation.launch.maxAimDeg],
-      },
+      controlLimits,
       outputScales: [
         Math.max(0.06, rectanglePlacement ? (variation.placement.depthMaxCm - variation.placement.depthMinCm) / 100 : variation.placement.depthCm / 100),
         Math.max(0.06, rectanglePlacement ? (variation.placement.lateralMaxCm - variation.placement.lateralMinCm) / 100 : variation.placement.lateralCm / 100),
@@ -268,6 +281,10 @@
       preparationEvaluations: 5,
       preparedMs: 0,
     };
+    prepared.bounds = normalizedBounds(prepared);
+    prepared.seedModels = new Map();
+    if (!baseOutcome) return supportOnly(prepared, started)
+      || { ok: false, reason: "The nominal shot has no usable landing/net crossing." };
     const baseNormalized = [0, 0, 0, 0];
     const jacobian = [[], [], []];
     const step = finite(options.differenceStep, 0.02);
@@ -286,7 +303,6 @@
       || { ok: false, reason: "The nominal shot constraint Jacobian is rank-deficient." };
     prepared.jacobian = jacobian;
     prepared.tangent = tangent;
-    prepared.bounds = normalizedBounds(prepared);
     let phaseMin = -1.25;
     let phaseMax = 1.25;
     for (let index = 0; index < 4; index += 1) {
@@ -303,28 +319,20 @@
     return prepared;
   }
 
-  function sampleTarget(prepared, random) {
-    if (prepared.feasibleSamples?.length) {
-      const seed = prepared.feasibleSamples[Math.min(prepared.feasibleSamples.length - 1,
-        Math.floor(random() * prepared.feasibleSamples.length))];
-      return [...seed.outcome];
-    }
+  function sampleLanding(prepared, random) {
     const placement = prepared.variation.placement;
     const rectangle = Number.isFinite(placement.depthMinCm);
     const angle = rectangle ? 0 : random() * Math.PI * 2;
     const radius = rectangle ? 0 : Math.sqrt(random());
     const depth = placement.depthCm / 100;
     const lateral = placement.lateralCm / 100;
-    const minClearance = prepared.variation.clearance.minCm / 100;
-    const maxClearance = prepared.variation.clearance.maxCm / 100;
     return [
       rectangle
-        ? prepared.basePrediction.table.length / 2 + (placement.depthMinCm + random() * (placement.depthMaxCm - placement.depthMinCm)) / 100
+        ? prepared.table.length / 2 + (placement.depthMinCm + random() * (placement.depthMaxCm - placement.depthMinCm)) / 100
         : prepared.baseOutcome[0] + radius * Math.cos(angle) * depth,
       rectangle
         ? (placement.lateralMinCm + random() * (placement.lateralMaxCm - placement.lateralMinCm)) / 100
         : prepared.baseOutcome[1] + radius * Math.sin(angle) * lateral,
-      minClearance + random() * (maxClearance - minClearance),
     ];
   }
 
@@ -335,49 +343,107 @@
     };
   }
 
-  function solveSample(prepared, target, phase, evaluate, options = {}) {
+  function seedModel(prepared, seed, evaluate, deadline) {
+    if (prepared.seedModels.has(seed)) return prepared.seedModels.get(seed);
+    if (prepared.evaluations >= deadline) return null;
+    const point = CONTROL_KEYS.map((key, index) => (seed.params[key] - prepared.baseParams[key]) / prepared.controlScales[index]);
+    const current = evaluateNormalized(prepared, point, evaluate);
+    if (!current) {
+      prepared.seedModels.set(seed, null);
+      return null;
+    }
+    const jacobian = [[], [], []];
+    for (let column = 0; column < point.length; column += 1) {
+      const [low, high] = prepared.bounds[column];
+      for (const limit of [high, low]) {
+        const step = clamp(limit - point[column], -.015, .015);
+        if (Math.abs(step) < 1e-5) continue;
+        if (prepared.evaluations >= deadline) return null;
+        const shifted = [...point];
+        shifted[column] += step;
+        const sample = evaluateNormalized(prepared, shifted, evaluate);
+        if (!sample) continue;
+        for (let row = 0; row < 3; row += 1) {
+          jacobian[row][column] = (sample.values[row] - current.values[row]) / step / prepared.outputScales[row];
+        }
+        break;
+      }
+      for (const row of jacobian) row[column] ??= 0;
+    }
+    const model = { point, current, jacobian };
+    prepared.seedModels.set(seed, model);
+    return model;
+  }
+
+  function dampedStep(jacobian, residual) {
+    const system = jacobian.map((row, i) => jacobian.map((other, j) => dot(row, other) + (i === j ? .0001 : 0)));
+    const weights = solveLinear(system, residual.map(value => -value));
+    return weights && jacobian[0].map((_, column) => weights.reduce((sum, weight, row) => sum + weight * jacobian[row][column], 0));
+  }
+
+  function solveSample(prepared, target, phase, evaluate, options, model = null) {
     const maxIterations = Math.round(clamp(finite(options.maxIterations, 7), 2, 12));
     const evaluationDeadline = finite(options.evaluationDeadline, Infinity);
     const landingToleranceM = finite(options.landingToleranceM, 0.012);
     const clearanceToleranceM = finite(options.clearanceToleranceM, 0.004);
-    let point = prepared.tangent.map(value => value * phase);
+    let point = model?.point || prepared.tangent.map(value => value * phase);
     if (!insideBounds(point, prepared.bounds)) return null;
-    if (prepared.evaluations >= evaluationDeadline) return null;
-    let current = evaluateNormalized(prepared, point, evaluate);
+    if (!model && prepared.evaluations >= evaluationDeadline) return null;
+    let current = model?.current || evaluateNormalized(prepared, point, evaluate);
     if (!current) return null;
-    let jacobian = prepared.jacobian.map(row => [...row]);
+    let jacobian = model?.jacobian || prepared.jacobian;
+    const phaseOffset = point => model ? 0 : dot(point, prepared.tangent) - phase;
+    const clearance = prepared.variation.clearance;
+    const clearanceSlack = clearance.minCm === clearance.maxCm ? clearanceToleranceM : 0;
+    const clearanceRange = [clearance.minCm / 100, clearance.maxCm / 100];
+    const clearanceInset = Math.min(.001, (clearanceRange[1] - clearanceRange[0]) / 2);
+    const residualFor = values => {
+      const height = target[2] ?? (inside(values[2], clearanceRange) ? values[2]
+        : clamp(values[2], clearanceRange[0] + clearanceInset, clearanceRange[1] - clearanceInset));
+      return values.map((value, index) => (value - (index === 2 ? height : target[index])) / prepared.outputScales[index]);
+    };
 
     for (let iteration = 0; iteration <= maxIterations; iteration += 1) {
-      const residual3 = current.values.map((value, index) => (value - target[index]) / prepared.outputScales[index]);
-      const phaseResidual = dot(point, prepared.tangent) - phase;
-      const physical = physicalResidual(current.values, target);
-      if (physical.landingM <= landingToleranceM && physical.clearanceM <= clearanceToleranceM && Math.abs(phaseResidual) <= 0.025) {
+      const residual3 = residualFor(current.values);
+      const phaseResidual = phaseOffset(point);
+      const physical = physicalResidual(current.values, [...target.slice(0, 2), target[2] ?? current.values[2]]);
+      if (physical.landingM <= landingToleranceM && physical.clearanceM <= clearanceToleranceM
+        && Math.abs(phaseResidual) <= .025
+        && placementIncludes(current.values, prepared.variation.placement, prepared.baseOutcome, prepared.table, landingToleranceM)
+        && inside(current.values[2], [clearanceRange[0] - clearanceSlack, clearanceRange[1] + clearanceSlack])) {
         return {
-          params: paramsFromNormalized(prepared, point),
-          prediction: current.prediction,
-          target: { landing: { x: target[0], y: target[1] }, clearanceM: target[2] },
-          actual: { landing: { x: current.values[0], y: current.values[1] }, clearanceM: current.values[2] },
-          landingErrorM: physical.landingM,
-          clearanceErrorM: physical.clearanceM,
-          phase,
-          iterations: iteration,
+          model: { point, current, jacobian },
+          result: {
+            params: paramsFromNormalized(prepared, point),
+            prediction: current.prediction,
+            target: { landing: { x: target[0], y: target[1] }, clearanceM: target[2] },
+            actual: { landing: { x: current.values[0], y: current.values[1] }, clearanceM: current.values[2] },
+            landingErrorM: physical.landingM,
+            clearanceErrorM: target[2] == null ? null : physical.clearanceM,
+            phase,
+            iterations: iteration,
+          },
         };
       }
       if (iteration === maxIterations) break;
-      const system = [...jacobian.map(row => [...row]), [...prepared.tangent]];
-      const delta = solveLinear(system, [...residual3.map(value => -value), -phaseResidual]);
+      const activeRows = target[2] == null && residual3[2] === 0 ? 2 : 3;
+      const delta = model ? dampedStep(jacobian.slice(0, activeRows), residual3.slice(0, activeRows))
+        : solveLinear([...jacobian, prepared.tangent], [...residual3.map(value => -value), -phaseResidual]);
       if (!delta || norm(delta) > 3.5) return null;
 
       let accepted = null;
       const oldScore = norm([...residual3, phaseResidual]);
       for (const factor of [1, 0.5, 0.25, 0.125]) {
         if (prepared.evaluations >= evaluationDeadline) return null;
-        const candidatePoint = point.map((value, index) => value + factor * delta[index]);
+        const candidatePoint = point.map((value, index) => {
+          const next = value + factor * delta[index];
+          return model ? clamp(next, ...prepared.bounds[index]) : next;
+        });
         if (!insideBounds(candidatePoint, prepared.bounds)) continue;
         const candidate = evaluateNormalized(prepared, candidatePoint, evaluate);
         if (!candidate) continue;
-        const candidateResidual = candidate.values.map((value, index) => (value - target[index]) / prepared.outputScales[index]);
-        const candidatePhase = dot(candidatePoint, prepared.tangent) - phase;
+        const candidateResidual = residualFor(candidate.values);
+        const candidatePhase = phaseOffset(candidatePoint);
         if (norm([...candidateResidual, candidatePhase]) < oldScore) {
           accepted = { point: candidatePoint, result: candidate, residual: candidateResidual };
           break;
@@ -401,88 +467,113 @@
     return null;
   }
 
+  function exploreLanding(prepared, solved, target, evaluate, random, options) {
+    const bounds = prepared.bounds;
+    const deadline = Math.min(options.evaluationDeadline, prepared.evaluations + 30);
+    for (let move = 0; move < 4 && prepared.evaluations < deadline; move += 1) {
+      const { point, jacobian } = solved.model;
+      const direction = bounds.map(([low, high]) => high - low > 1e-9 ? random() * 2 - 1 : 0);
+      // Move along the surface of solutions for this landing. Keep clearance
+      // free to vary within an interval, or include it in the projection if fixed.
+      const rows = jacobian.slice(0, target[2] == null ? 2 : 3)
+        .map(row => row.map((value, index) => bounds[index][1] - bounds[index][0] > 1e-9 ? value : 0));
+      const correction = dampedStep(rows, rows.map(row => dot(row, direction)));
+      if (!correction) break;
+      const tangent = direction.map((value, index) => value + correction[index]);
+      const length = norm(tangent);
+      if (length < 1e-5) continue;
+      const unit = tangent.map(value => value / length);
+      const low = -Math.min(.85, distanceToBounds(point, unit.map(value => -value), bounds));
+      const high = Math.min(.85, distanceToBounds(point, unit, bounds));
+      const distance = low + random() * (high - low);
+      if (Math.abs(distance) < 1e-5) continue;
+      for (const factor of [1, .35]) {
+        if (prepared.evaluations >= deadline) break;
+        const proposed = point.map((value, index) => value + factor * distance * unit[index]);
+        const current = evaluateNormalized(prepared, proposed, evaluate);
+        if (!current) continue;
+        const refined = solveSample(prepared, target, 0, evaluate, {
+          ...options, evaluationDeadline: Math.min(deadline, prepared.evaluations + 5),
+        }, { point: proposed, current, jacobian });
+        if (refined) {
+          solved = refined;
+          break;
+        }
+      }
+    }
+    return solved.result;
+  }
+
+  function sampleLaunch(prepared, evaluate, random, options) {
+    const { controlLimits, feasibleSamples } = prepared;
+    const directAttempts = Math.round(clamp(finite(options.attempts, 12), 12, 24));
+    const attempts = Math.min(directAttempts + (feasibleSamples.length ? 16 : 0),
+      Math.round(clamp(finite(options.maxEvaluations, 36), 1, 120)));
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const localAttempt = attempt - directAttempts;
+      const seed = localAttempt >= 0 ? feasibleSamples[Math.floor(random() * feasibleSamples.length)] : null;
+      const fraction = seed ? 2 ** (-1 - Math.floor(localAttempt / 2)) : 1;
+      const params = Object.fromEntries(CONTROL_KEYS.map(key => {
+        const [low, high] = controlLimits[key];
+        const draw = low + random() * (high - low);
+        return [key, seed && low !== high ? seed.params[key] + fraction * (draw - seed.params[key]) : draw];
+      }));
+      prepared.evaluations += 1;
+      const prediction = evaluate(params);
+      const values = outcome(prediction);
+      if (!values) continue;
+      const actual = { landing: { x: values[0], y: values[1] }, clearanceM: values[2] };
+      return {
+        params, prediction, target: actual, actual,
+        landingErrorM: 0, clearanceErrorM: 0,
+        attempts: attempt + 1, evaluations: attempt + 1,
+      };
+    }
+    return null;
+  }
+
   function sample(prepared, evaluate, random = Math.random, options = {}) {
     if (!prepared?.ok || !prepared.variation?.enabled) return null;
-    if (prepared.supportOnly && prepared.feasibleSamples?.length) {
-      const seed = prepared.feasibleSamples[Math.min(prepared.feasibleSamples.length - 1,
-        Math.floor(random() * prepared.feasibleSamples.length))];
-      prepared.evaluations += 1;
-      const prediction = evaluate(seed.params);
-      const actual = outcome(prediction);
-      return actual ? {
-        params: { ...seed.params }, prediction,
-        target: { landing: { x: actual[0], y: actual[1] }, clearanceM: actual[2] },
-        actual: { landing: { x: actual[0], y: actual[1] }, clearanceM: actual[2] },
-        landingErrorM: 0, clearanceErrorM: 0, phase: 0, iterations: 0,
-        attempts: 1, evaluations: 1, fallback: true,
-      } : null;
-    }
-    if (prepared.variation.mode === "launch") {
-      const variation = prepared.variation;
-      const attempts = Math.round(clamp(Math.max(12, finite(options.attempts, 12)), 12, 24));
-      const ranges = {
-        speedMps: prepared.feasibleControlRanges?.speedMps || [variation.speed.minMps, variation.speed.maxMps],
-        spinRps: prepared.feasibleControlRanges?.spinRps || [variation.spin.minRps, variation.spin.maxRps],
-        elevationDeg: prepared.feasibleControlRanges?.elevationDeg || [variation.launch.minElevationDeg, variation.launch.maxElevationDeg],
-        aimDeg: prepared.feasibleControlRanges?.aimDeg || [variation.launch.minAimDeg, variation.launch.maxAimDeg],
-      };
-      for (let attempt = 0; attempt < attempts; attempt += 1) {
-        const params = Object.fromEntries(CONTROL_KEYS.map(key => [key, ranges[key][0] + random() * (ranges[key][1] - ranges[key][0])]));
-        prepared.evaluations += 1;
-        const prediction = evaluate(params);
-        const actual = outcome(prediction);
-        if (!actual) continue;
-        return {
-          params,
-          prediction,
-          target: { landing: { x: actual[0], y: actual[1] }, clearanceM: actual[2] },
-          actual: { landing: { x: actual[0], y: actual[1] }, clearanceM: actual[2] },
-          landingErrorM: 0,
-          clearanceErrorM: 0,
-          attempts: attempt + 1,
-          evaluations: attempt + 1,
-        };
-      }
-      if (prepared.feasibleSamples?.length) {
-        const seed = prepared.feasibleSamples[Math.min(prepared.feasibleSamples.length - 1,
-          Math.floor(random() * prepared.feasibleSamples.length))];
-        prepared.evaluations += 1;
-        const prediction = evaluate(seed.params);
-        const actual = outcome(prediction);
-        if (actual) return {
-          params: { ...seed.params }, prediction,
-          target: { landing: { x: actual[0], y: actual[1] }, clearanceM: actual[2] },
-          actual: { landing: { x: actual[0], y: actual[1] }, clearanceM: actual[2] },
-          landingErrorM: 0, clearanceErrorM: 0, attempts, evaluations: attempts + 1,
-          fallback: true,
-        };
-      }
-      return null;
-    }
+    if (prepared.variation.mode === "launch") return sampleLaunch(prepared, evaluate, random, options);
     const attempts = Math.round(clamp(finite(options.attempts, 5), 1, 12));
     const maxEvaluations = Math.round(clamp(finite(options.maxEvaluations, 36), 1, 120));
     const startEvaluations = prepared.evaluations;
     const solveOptions = { ...options, evaluationDeadline: startEvaluations + maxEvaluations };
+    const { minCm, maxCm } = prepared.variation.clearance;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       if (prepared.evaluations >= solveOptions.evaluationDeadline) break;
-      const target = sampleTarget(prepared, random);
-      const phase = prepared.phaseRange[0] + random() * (prepared.phaseRange[1] - prepared.phaseRange[0]);
-      const result = solveSample(prepared, target, phase, evaluate, solveOptions);
-      if (result) return { ...result, attempts: attempt + 1, evaluations: prepared.evaluations - startEvaluations };
-    }
-    if (prepared.feasibleSamples?.length && prepared.evaluations < solveOptions.evaluationDeadline) {
-      const seed = prepared.feasibleSamples[Math.min(prepared.feasibleSamples.length - 1,
-        Math.floor(random() * prepared.feasibleSamples.length))];
-      prepared.evaluations += 1;
-      const prediction = evaluate(seed.params);
-      const actual = outcome(prediction);
-      if (actual) return {
-        params: { ...seed.params }, prediction,
-        target: { landing: { x: actual[0], y: actual[1] }, clearanceM: actual[2] },
-        actual: { landing: { x: actual[0], y: actual[1] }, clearanceM: actual[2] },
-        landingErrorM: 0, clearanceErrorM: 0, phase: 0, iterations: 0,
-        attempts, evaluations: prepared.evaluations - startEvaluations, fallback: true,
-      };
+      const landing = sampleLanding(prepared, random);
+      const clearance = (minCm + random() * (maxCm - minCm)) / 100;
+      const seeds = prepared.feasibleSamples
+        .map(seed => ({ seed, distance: Math.hypot(seed.outcome[0] - landing[0], seed.outcome[1] - landing[1]) }))
+        .sort((a, b) => a.distance - b.distance)
+        .slice(0, 8);
+      // Keep the landing fixed while trying a nearby feasible clearance and a second starting point.
+      const nearest = seeds[0];
+      const score = item => item.distance + .7 * Math.abs(item.seed.outcome[2] - clearance);
+      const diverse = seeds.reduce((best, candidate) => score(candidate) < score(best) ? candidate : best, nearest);
+      let result = null;
+      for (const candidate of new Set([diverse, nearest])) {
+        if (!candidate) continue;
+        const deadline = Math.min(solveOptions.evaluationDeadline, prepared.evaluations + 14);
+        const model = seedModel(prepared, candidate.seed, evaluate, deadline);
+        if (!model) continue;
+        result = solveSample(prepared, [...landing, minCm === maxCm ? clearance : null], 0, evaluate,
+          { ...solveOptions, evaluationDeadline: deadline }, model);
+        if (result) break;
+      }
+      if (!result && !prepared.supportOnly && (!nearest || attempt === 0)) {
+        const phase = prepared.phaseRange[0] + random() * (prepared.phaseRange[1] - prepared.phaseRange[0]);
+        const deadline = Math.min(solveOptions.evaluationDeadline, prepared.evaluations + 10);
+        result = solveSample(prepared, [...landing, clearance], phase, evaluate,
+          { ...solveOptions, evaluationDeadline: deadline });
+      }
+      if (result) {
+        const varied = nearest
+          ? exploreLanding(prepared, result, [landing[0], landing[1], result.result.target.clearanceM], evaluate, random, solveOptions)
+          : result.result;
+        return { ...varied, attempts: attempt + 1, evaluations: prepared.evaluations - startEvaluations };
+      }
     }
     return null;
   }

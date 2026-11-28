@@ -117,6 +117,39 @@ for (const result of rectangleBatch.results) {
   assert(lateralCm >= -6 && lateralCm <= 8, `rectangle lateral target ${lateralCm}`);
 }
 
+// Three seed aim angles should produce continuous coverage of the rectangle.
+const areaConfig = { ...rectangleConfig, clearance: { minCm: 19, maxCm: 24 } };
+const areaSeeds = [6.9, 7.1, 7.3].flatMap(speedMps => [-2, 0, 1.5].map(aimDeg => {
+  const params = { ...base, speedMps, aimDeg };
+  const prediction = analyticPrediction(params);
+  return { params, outcome: [prediction.landing.x, prediction.landing.y, prediction.net.clearanceM] };
+}));
+const areaPrepared = Variation.prepare(base, areaConfig, analyticPrediction, { feasibleSamples: areaSeeds });
+assert.strictEqual(areaPrepared.feasibleSamples.length, 9);
+const areaBatch = Variation.sampleMany(areaPrepared, 240, analyticPrediction, Variation.createRng(3366), {
+  landingToleranceM: .003,
+});
+assert.strictEqual(areaBatch.failures.length, 0);
+const occupied = Array(16).fill(0);
+const aimAngles = new Set();
+for (const result of areaBatch.results) {
+  const depthCm = (result.actual.landing.x - 1.37) * 100;
+  const lateralCm = result.actual.landing.y * 100;
+  assert(depthCm >= 35 && depthCm <= 48 && lateralCm >= -6 && lateralCm <= 8);
+  assert(result.actual.clearanceM >= .19 - 1e-9 && result.actual.clearanceM <= .24 + 1e-9);
+  assert(result.landingErrorM <= .003);
+  const row = Math.min(3, Math.floor((depthCm - 35) * 4 / 13));
+  const column = Math.min(3, Math.floor((lateralCm + 6) * 4 / 14));
+  occupied[row * 4 + column] += 1;
+  aimAngles.add(result.params.aimDeg.toFixed(2));
+}
+assert(occupied.every(count => count >= 5 && count <= 27), `uneven rectangle coverage: ${occupied}`);
+assert(aimAngles.size > 100, `expected continuous aim angles, got ${aimAngles.size}`);
+assert(new Set(areaBatch.results.map(result => result.params.elevationDeg.toFixed(1))).size >= 10,
+  'a single seed elevation must fill feasible intermediate elevations');
+assert(new Set(areaBatch.results.map(result => result.params.spinRps.toFixed(0))).size >= 8,
+  'a single seed spin must fill feasible intermediate spin values');
+
 const launchConfig = {
   ...config,
   mode: 'launch',
@@ -136,9 +169,7 @@ for (const result of launchBatch.results) {
   assert(result.params.aimDeg >= -8 && result.params.aimDeg <= 6);
 }
 
-// Broad requested ranges are an allowed set, not a demand to sample the
-// impossible Cartesian product uniformly. Preparation independently projects
-// known-valid support onto each variable and retains a valid fallback.
+// For a narrow correlated feasible region, draw around a seed continuously.
 const supportParams = [
   { speedMps: 6.6, spinRps: 12, elevationDeg: 9, aimDeg: -4 },
   { speedMps: 7.0, spinRps: 18, elevationDeg: 10, aimDeg: 0 },
@@ -157,16 +188,16 @@ const narrowSupported = Variation.prepare(base, launchConfig, analyticPrediction
 const broadSupported = Variation.prepare(base, broadLaunch, analyticPrediction, { feasibleSamples: support });
 assert(broadSupported.feasibleSamples.length >= narrowSupported.feasibleSamples.length,
   'widening intervals must never remove previously feasible support');
-assert.deepStrictEqual(broadSupported.feasibleControlRanges.speedMps, [6.6, 7.4]);
-assert.deepStrictEqual(broadSupported.feasibleControlRanges.spinRps, [12, 24]);
 
 const exactSeed = support[1];
-const sparseEvaluator = params => Object.keys(params).every(key => Math.abs(params[key] - exactSeed.params[key]) < 1e-12)
+const narrowEvaluator = params => Math.abs(params.speedMps - 7) < .15 && Math.abs(params.spinRps - 18) < 2
+  && Math.abs(params.elevationDeg - 10) < .5 && Math.abs(params.aimDeg) < 1
   ? analyticPrediction(params) : null;
-const sparsePrepared = Variation.prepare(exactSeed.params, broadLaunch, sparseEvaluator, { feasibleSamples: [exactSeed] });
-const sparseSample = Variation.sample(sparsePrepared, sparseEvaluator, Variation.createRng(99));
-assert(sparseSample, 'a broad interval with known valid support must sample from its internal feasible projection');
-assert.deepStrictEqual(sparseSample.params, exactSeed.params);
+const narrowPrepared = Variation.prepare(exactSeed.params, broadLaunch, narrowEvaluator, { feasibleSamples: [exactSeed] });
+const localBatch = Variation.sampleMany(narrowPrepared, 80, narrowEvaluator, Variation.createRng(99));
+assert.strictEqual(localBatch.failures.length, 0);
+assert(new Set(localBatch.results.map(result => result.params.elevationDeg.toFixed(3))).size > 60,
+  'a narrow feasible launch region must produce continuous commands around its seed');
 
 // An impossible exact clearance must fail rather than be clamped onto a command boundary.
 const impossible = Variation.prepare(base, {

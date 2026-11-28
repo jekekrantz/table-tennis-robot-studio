@@ -37,16 +37,19 @@
   const add = (a, b) => a.map((value, index) => value + b[index]);
   const subtract = (a, b) => a.map((value, index) => value - b[index]);
 
-  function applyTableBounce(velocity, omega, radiusM) {
+  function applyTableBounce(velocity, omega, radiusM, { restitutionOffset = 0, friction = 0.25 } = {}) {
     const v = [velocity.x, velocity.y, velocity.z];
     const w = [omega.x, omega.y, omega.z];
     const radius = Math.max(1e-6, Number(radiusM) || .02);
-    const restitution = 0.98 + 0.02 * velocity.z;
+    const defaultRestitution = 0.98 + 0.02 * velocity.z;
+    const restitution = restitutionOffset === 0
+      ? defaultRestitution
+      : Math.max(0, Math.min(1, defaultRestitution + restitutionOffset));
     const surfaceX = velocity.x - radius * omega.y;
     const surfaceY = velocity.y + radius * omega.x;
     const surfaceSpeed = Math.hypot(surfaceX, surfaceY);
     const alpha = surfaceSpeed > 1e-9
-      ? Math.min(2 / 5, 0.25 * (1 + restitution) * Math.abs(velocity.z) / surfaceSpeed)
+      ? Math.min(2 / 5, friction * (1 + restitution) * Math.abs(velocity.z) / surfaceSpeed)
       : 2 / 5;
     const kappa = 3 / 2;
 

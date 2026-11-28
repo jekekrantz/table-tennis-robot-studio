@@ -3,13 +3,6 @@ const Timing = require("./adaptive-timing.js");
 
 const model = Timing.normalizePlayerModel(Timing.DEFAULT_PLAYER_MODEL);
 assert.strictEqual(Timing.normalizePlayerModel({ id: "partial", name: "Partial" }).timingSpeedPct, 100, "partial saved models inherit balanced defaults");
-const migrated = Timing.normalizePlayerModel({ id: "player-balanced", name: "Balanced player", ...{
-  baseStrokeRecoverySeconds:.30, minimumContactGapSeconds:.50, lateralAccelerationMps2:7, lateralMaxSpeedMps:2.8,
-  depthAccelerationMps2:5, depthMaxSpeedMps:2, returnTurnaroundSeconds:.08, returnSpeedRatio:.75,
-  minimumReturnSpeedMps:4, maximumReturnSpeedMps:10, servePreparationSeconds:.65,
-} });
-assert.strictEqual(migrated.modelVersion, 2, "legacy Balanced model migrates to the current tuning");
-assert.strictEqual(migrated.servePreparationSeconds, .9, "legacy Balanced model receives the safer serve reset");
 assert.strictEqual(Timing.normalizePlayerModel({ id: "custom", servePreparationSeconds: .65 }).servePreparationSeconds, .65, "custom player models retain authored values");
 assert.strictEqual(Timing.axisMovementTime(0, 7, 2.8), 0);
 assert(Timing.axisMovementTime(.8, 7, 2.8) > Timing.axisMovementTime(.2, 7, 2.8));

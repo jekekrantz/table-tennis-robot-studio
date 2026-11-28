@@ -8,7 +8,6 @@
   const DEFAULT_PLAYER_MODEL = Object.freeze({
     id: "player-balanced",
     name: "Balanced player",
-    modelVersion: 2,
     timingSpeedPct: 100,
     baseStrokeRecoverySeconds: .25,
     minimumContactGapSeconds: .46,
@@ -24,39 +23,18 @@
     servePreparationSeconds: .9,
   });
 
-  const LEGACY_BALANCED_MODEL_V1 = Object.freeze({
-    baseStrokeRecoverySeconds: .30,
-    minimumContactGapSeconds: .50,
-    lateralAccelerationMps2: 7,
-    lateralMaxSpeedMps: 2.8,
-    depthAccelerationMps2: 5,
-    depthMaxSpeedMps: 2,
-    returnTurnaroundSeconds: .08,
-    returnSpeedRatio: .75,
-    minimumReturnSpeedMps: 4,
-    maximumReturnSpeedMps: 10,
-    servePreparationSeconds: .65,
-  });
-
   const finite = (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback;
   const clamp = (value, min, max) => Math.min(max, Math.max(min, finite(value, min)));
 
   function normalizePlayerModel(raw = {}, fallbackId = DEFAULT_PLAYER_MODEL.id) {
     const d = DEFAULT_PLAYER_MODEL;
-    let source = { ...(raw || {}) };
-    if ((source.id || fallbackId) === d.id && finite(source.modelVersion, 1) < d.modelVersion) {
-      source = { ...source, modelVersion: d.modelVersion };
-      for (const [key, oldDefault] of Object.entries(LEGACY_BALANCED_MODEL_V1)) {
-        if (source[key] == null || Math.abs(finite(source[key], oldDefault) - oldDefault) < 1e-9) source[key] = d[key];
-      }
-    }
+    const source = raw && typeof raw === "object" ? raw : {};
     const value = { ...d, ...source };
     const minimumReturnSpeedMps = clamp(value.minimumReturnSpeedMps, 1, 15);
     const maximumReturnSpeedMps = Math.max(minimumReturnSpeedMps, clamp(value.maximumReturnSpeedMps, 2, 25));
     return {
       id: String(raw?.id || fallbackId),
       name: String(value.name || "Player").trim().slice(0, 60) || "Player",
-      modelVersion: Math.max(1, Math.trunc(finite(value.modelVersion, d.modelVersion))),
       timingSpeedPct: clamp(value.timingSpeedPct, 50, 200),
       baseStrokeRecoverySeconds: clamp(value.baseStrokeRecoverySeconds, .1, 1.5),
       minimumContactGapSeconds: clamp(value.minimumContactGapSeconds, .2, 3),

@@ -11,10 +11,15 @@ function frame(opcode, payload = []) {
 
 let state = 3;
 let disconnected = false;
+let usedSavedConnection = false;
 globalThis.NativeApp = {
   isNativeHost:() => true,
   supportsNativeBluetooth:() => true,
   bluetoothConnect:() => setTimeout(() => globalThis.__nativeBluetoothEvent(JSON.stringify({ type:"connected", name:"NOVA_NATIVE_TEST", id:"native-test" })), 1),
+  bluetoothConnectSaved:() => {
+    usedSavedConnection = true;
+    setTimeout(() => globalThis.__nativeBluetoothEvent(JSON.stringify({ type:"connected", name:"NOVA_NATIVE_TEST", id:"native-test" })), 1);
+  },
   bluetoothDisconnect:() => {
     if (disconnected) return;
     disconnected = true;
@@ -39,7 +44,8 @@ require("./pongbot-ble.js");
 (async () => {
   const controller = new globalThis.NovaBleController();
   if (!controller.nativeSupported || controller.snapshot().transport !== "native-android") throw new Error("Native transport was not selected");
-  await controller.connect();
+  await controller.connect({ headless:true });
+  if (!usedSavedConnection) throw new Error("Headless native connection did not use the saved-device bridge");
   if (!controller.ready || controller.serial !== "TEST00000001") throw new Error(`Native controller did not reach Ready: ${JSON.stringify(controller.snapshot())}`);
   if (controller.snapshot().deviceName !== "NOVA_NATIVE_TEST") throw new Error("Native device identity was not retained");
   await controller.sendHeartbeat();

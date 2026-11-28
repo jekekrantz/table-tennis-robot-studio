@@ -102,7 +102,7 @@
       else console.debug(`[Nova] ${message}`, detail.hex);
     }
 
-    async connect() {
+    async connect({ headless = false } = {}) {
       if (!this.browserSupported) {
         throw new Error(root.isSecureContext
           ? "This browser does not expose Web Bluetooth. Use Chrome/Chromium with Web Bluetooth enabled."
@@ -111,7 +111,7 @@
       if (this.connected) return this.snapshot();
 
       this.disconnectRequested = false;
-      if (this.nativeSupported) return this.connectNative();
+      if (this.nativeSupported) return this.connectNative(headless);
       this.setPhase("choosing-device");
       this.log("Opening Nova device chooser");
       const device = await navigator.bluetooth.requestDevice({
@@ -146,12 +146,15 @@
       }
     }
 
-    async connectNative() {
+    async connectNative(headless = false) {
       this.setPhase("choosing-device");
       this.log("Opening native Android Nova chooser");
       await new Promise((resolve, reject) => {
         this.nativeConnectWaiter = { resolve, reject };
-        try { root.NativeApp.bluetoothConnect(); }
+        try {
+          if (headless && typeof root.NativeApp.bluetoothConnectSaved === "function") root.NativeApp.bluetoothConnectSaved();
+          else root.NativeApp.bluetoothConnect();
+        }
         catch (error) { this.nativeConnectWaiter = null; reject(error); }
       });
       try {

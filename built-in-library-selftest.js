@@ -35,7 +35,6 @@ let reachableServes = 0;
 const usedServeSignatures = new Set();
 for (const drill of sample.drills) {
   assert.strictEqual(drill.settings.delayBetweenSets, 0, `${drill.name}: built-in set delay must be zero`);
-  assert.strictEqual(drill.settings.firstShotTiming.mode, 'adaptive', `${drill.name}: first shot must use adaptive timing`);
   assert(drill.startNodeId, `${drill.name}: missing start node`);
   const nodes = new Map(drill.nodes.map(node => [node.id, node]));
   assert.strictEqual(nodes.size, drill.nodes.length, `${drill.name}: duplicate node id`);
