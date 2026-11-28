@@ -11,10 +11,14 @@ assert.deepStrictEqual(Analysis.sanitizeSettings({}), {
   cameraDistanceCm: 50,
   cameraHeightAboveNetCm: 30,
   cameraPitchDeg: 2,
+  showCalibrationProjection: true,
+  trackingExposureUs: 1000,
   datasetRepetitions: 10,
   datasetIntervalSeconds: 1.25,
   calibration: null,
 });
+assert.strictEqual(Analysis.sanitizeSettings({ cameraDistanceCm:249 }).cameraDistanceCm, 250);
+assert.strictEqual(Analysis.sanitizeSettings({ trackingExposureUs:1649 }).trackingExposureUs, 1600);
 
 const landmarks = [
   { x: .15, y: .85 },
@@ -41,6 +45,8 @@ assert(Math.abs(Analysis.projectToTable(rightHomography, landmarks[0]).y + table
 const calibration = Analysis.normalizeCalibration({ landmarks, homography, camera: { width: 1920 }, updatedAt: "2026-10-09T00:00:00Z" });
 assert.strictEqual(calibration.landmarks.length, 4);
 assert.strictEqual(calibration.camera.width, 1920);
+assert.strictEqual(calibration.method, "manual-landmarks");
+assert.strictEqual(calibration.netStringThicknessMm, 4);
 assert.strictEqual(Analysis.normalizeCalibration({ landmarks: landmarks.slice(0, 3) }), null);
 
 const fakeRecorder = { isTypeSupported: type => type.includes("vp8") };
@@ -55,6 +61,8 @@ assert.strictEqual(Analysis.cameraHorizontalFovDeg({}, 81), 81);
 assert.strictEqual(Analysis.calibrationMatchesCamera({ camera:{ cameraId:"0" } }, "0"), true);
 assert.strictEqual(Analysis.calibrationMatchesCamera({ camera:{ cameraId:"0" } }, "2"), false);
 assert.strictEqual(Analysis.calibrationMatchesCamera({ camera:{} }, "2"), true);
+assert.strictEqual(Analysis.calibrationMatchesCamera({ camera:{ cameraId:"0", configurationSignature:"lens-a" } }, "0", "lens-a"), true);
+assert.strictEqual(Analysis.calibrationMatchesCamera({ camera:{ cameraId:"0", configurationSignature:"lens-a" } }, "0", "lens-b"), false);
 
 const schedule = Analysis.balancedDatasetSchedule(["a", "b", "c"], 3);
 assert.strictEqual(schedule.length, 9);

@@ -8,9 +8,11 @@ python3 scripts/build_runtime_bundle.py --check
 echo "[2/13] JavaScript syntax"
 for file in \
   app.js pongbot-protocol.js pongbot-ble.js selftest.js native-ble-selftest.js emergency-shutdown-selftest.js \
+  camera-line-ransac.js camera-line-ransac-selftest.js \
+  camera-prototype-model.js camera-prototype-refinement.js camera-prototype-refinement-selftest.js \
   robot-geometry.js robot-geometry-selftest.js geometry-calibration-selftest.js guided-calibration.js guided-calibration-selftest.js \
   launch-model.js launch-model-selftest.js linear-model-selftest.js \
-  drill-adjustments.js drill-adjustments-selftest.js pose-calibration.js pose-calibration-selftest.js shot-variation.js shot-variation-selftest.js table-bounce.js table-bounce-selftest.js adaptive-timing.js adaptive-timing-selftest.js developer-shot-analysis.js developer-shot-analysis-selftest.js \
+  drill-adjustments.js drill-adjustments-selftest.js pose-calibration.js pose-calibration-selftest.js shot-variation.js shot-variation-selftest.js table-bounce.js table-bounce-selftest.js adaptive-timing.js adaptive-timing-selftest.js camera-extrinsic-calibration.js camera-extrinsic-calibration-selftest.js developer-shot-analysis.js developer-shot-analysis-selftest.js \
   built-in-library-selftest.js \
   studio-features-core.js studio-features-selftest.js studio-features.js ai-intuitiveness-selftest.js scripts/ai_intuitiveness_eval.js \
   continuous-runtime-selftest.js vendor/qrcode.min.js; do
@@ -39,6 +41,8 @@ node pose-calibration-selftest.js
 node shot-variation-selftest.js
 node table-bounce-selftest.js
 node adaptive-timing-selftest.js
+node camera-extrinsic-calibration-selftest.js
+node camera-line-ransac-selftest.js
 node developer-shot-analysis-selftest.js
 node built-in-library-selftest.js
 

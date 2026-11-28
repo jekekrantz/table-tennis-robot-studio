@@ -103,12 +103,9 @@
 
   function sanitizeCovariance(input, uncertainty = {}) {
     const fallback = covarianceFromUncertainty(uncertainty);
-    if (!Array.isArray(input)) return fallback;
-    const legacy3 = input.length === 3 && input.every(row => Array.isArray(row) && row.length === 3);
-    const valid5 = input.length === 5 && input.every(row => Array.isArray(row) && row.length === 5);
-    if (!legacy3 && !valid5) return fallback;
+    if (!Array.isArray(input) || input.length !== 5 || !input.every(row => Array.isArray(row) && row.length === 5)) return fallback;
     const result = fallback.map((fallbackRow,row) => fallbackRow.map((fallbackValue,column) =>
-      row < input.length && column < input.length ? finite(input[row][column], fallbackValue) : fallbackValue));
+      finite(input[row][column], fallbackValue)));
     for (let row = 0; row < 5; row += 1) {
       result[row][row] = clamp(Math.abs(result[row][row]), row >= 2 ? 1e-8 : 4e-6, row >= 2 ? 1 : 4);
     }
@@ -119,7 +116,24 @@
         result[row][column] = result[column][row] = clamp(symmetric, -limit, limit);
       }
     }
-    return determinant(result) > 1e-24 ? result : fallback;
+    return isPositiveDefinite(result) ? result : fallback;
+  }
+
+  function isPositiveDefinite(matrix) {
+    const lower = Array.from({ length: matrix.length }, () => Array(matrix.length).fill(0));
+    for (let row = 0; row < matrix.length; row += 1) {
+      for (let column = 0; column <= row; column += 1) {
+        let value = matrix[row][column];
+        for (let inner = 0; inner < column; inner += 1) value -= lower[row][inner] * lower[column][inner];
+        if (row === column) {
+          if (!(value > 1e-18)) return false;
+          lower[row][column] = Math.sqrt(value);
+        } else {
+          lower[row][column] = value / lower[column][column];
+        }
+      }
+    }
+    return true;
   }
 
   function uncertaintyFromCovariance(covarianceInput, base = {}) {

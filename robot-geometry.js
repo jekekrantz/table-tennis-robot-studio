@@ -12,6 +12,16 @@
   const PITCH_PIVOT_TO_WHEELS_M = 0.075;
   const YAW_PIVOT_HEIGHT_M = 0.240;
 
+  // Wheel size was not recorded during construction. It is derived from the
+  // 40-shot tight-release dataset: ball speed divided by mean raw wheel value
+  // gives 21.1 mm, commanded spin divided by raw wheel difference gives
+  // 21.8 mm, and the calibrated affine speed-model slope gives 22.9 mm at
+  // zero slip. Working value: 45 mm outside diameter (22.5 mm radius).
+  // These are schematic until replaced by a caliper measurement.
+  const WHEEL_RADIUS_M = 0.0225;
+  const WHEEL_WIDTH_M = 0.015;
+  const BALL_RADIUS_M = 0.020;
+
   // Published Nova S Pro physical envelope. The manufacturer diagram gives
   // 465 mm overall length, 176 mm width and 325 mm standing height.
   const NOVA_LENGTH_M = 0.465;
@@ -52,20 +62,25 @@
     return { x: finite(options.baseX, 0), y: finite(options.baseY, 0), z: finite(options.supportZ, 0) };
   }
 
+  function dimension(options, key, fallback) {
+    return finite(options.geometry?.[key], fallback);
+  }
+
   function yawPivot(options = {}) {
     return add(installationOrigin(options), installationVector({
-      x: BASE_BACK_TO_YAW_PIVOT_M,
+      x: dimension(options, "BASE_BACK_TO_YAW_PIVOT_M", BASE_BACK_TO_YAW_PIVOT_M),
       y: 0,
-      z: YAW_PIVOT_HEIGHT_M,
+      z: dimension(options, "YAW_PIVOT_HEIGHT_M", YAW_PIVOT_HEIGHT_M),
     }, options));
   }
 
   function pitchPivot(options = {}) {
     const yaw = yawPivot(options);
     const aim = radians(options.aimDeg);
+    const distance = dimension(options, "YAW_TO_PITCH_PIVOT_M", YAW_TO_PITCH_PIVOT_M);
     return add(yaw, installationVector({
-      x: YAW_TO_PITCH_PIVOT_M * Math.cos(aim),
-      y: YAW_TO_PITCH_PIVOT_M * Math.sin(aim),
+      x: distance * Math.cos(aim),
+      y: distance * Math.sin(aim),
       z: 0,
     }, options));
   }
@@ -74,11 +89,12 @@
     const pitch = pitchPivot(options);
     const aim = radians(options.aimDeg);
     const elevation = radians(options.elevationDeg);
-    const horizontal = PITCH_PIVOT_TO_WHEELS_M * Math.cos(elevation);
+    const distance = dimension(options, "PITCH_PIVOT_TO_WHEELS_M", PITCH_PIVOT_TO_WHEELS_M);
+    const horizontal = distance * Math.cos(elevation);
     return add(pitch, installationVector({
       x: horizontal * Math.cos(aim),
       y: horizontal * Math.sin(aim),
-      z: PITCH_PIVOT_TO_WHEELS_M * Math.sin(elevation),
+      z: distance * Math.sin(elevation),
     }, options));
   }
 
@@ -103,6 +119,9 @@
       YAW_TO_PITCH_PIVOT_M,
       PITCH_PIVOT_TO_WHEELS_M,
       YAW_PIVOT_HEIGHT_M,
+      WHEEL_RADIUS_M,
+      WHEEL_WIDTH_M,
+      BALL_RADIUS_M,
       NOVA_LENGTH_M,
       NOVA_WIDTH_M,
       NOVA_HEIGHT_M,

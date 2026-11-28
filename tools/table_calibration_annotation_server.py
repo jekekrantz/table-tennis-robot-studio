@@ -119,6 +119,21 @@ class AnnotationStore:
             1, model_name, float(np.mean(parameters[:2])), width, height
         )
         self.camera.params = parameters
+        self.original_still = self.summary.get("originalStill", False)
+        x = np.linspace(-.5, width-.5, 128)
+        y = np.linspace(-.5, height-.5, 128)
+        boundary = np.concatenate((
+            np.column_stack((x, np.full_like(x, y[0]))),
+            np.column_stack((np.full_like(y[1:], x[-1]), y[1:])),
+            np.column_stack((x[-2::-1], np.full_like(x[-2::-1], y[-1]))),
+            np.column_stack((np.full_like(y[-2:0:-1], x[0]), y[-2:0:-1])),
+        ))
+        rays = np.asarray([self.camera.cam_from_img(pixel) for pixel in boundary], float)
+        hull = cv2.convexHull(rays.astype(np.float32), clockwise=False).reshape(-1, 2)
+        area = np.sum(hull[:, 0] * np.roll(hull[:, 1], -1)
+                      - hull[:, 1] * np.roll(hull[:, 0], -1))
+        self.sensor_ray_fov = hull if area > 0 else hull[::-1].copy()
+        self.sensor_frustum_planes = self._frustum_planes(self.sensor_ray_fov)
         self.annotations = self._load_annotations()
 
     def _load_annotations(self):
@@ -214,6 +229,42 @@ class AnnotationStore:
         return np.asarray(self.camera.img_from_cam(camera_points, check_cheirality=False))
 
     @staticmethod
+    def _frustum_planes(ray_polygon):
+        """Return inward-facing plane normals for a normalized image polygon."""
+        planes = []
+        for first, second in zip(ray_polygon, np.roll(ray_polygon, -1, axis=0)):
+            edge = second - first
+            # CCW polygon interior is left of each edge. Multiply the 2D
+            # half-plane equation by camera Z to obtain a 3D plane.
+            planes.append(np.asarray([
+                -edge[1], edge[0], edge[1] * first[0] - edge[0] * first[1]
+            ], float))
+        return np.asarray(planes)
+
+    def clip_camera_segment_to_frustum(self, first, second, near=.02):
+        """Clip a camera-space 3D segment to the near plane and image frustum."""
+        first = np.asarray(first, float)
+        second = np.asarray(second, float)
+        planes = np.vstack((self.sensor_frustum_planes, [0.0, 0.0, 1.0]))
+        limits = np.asarray([0.0, 1.0])
+        for plane in planes:
+            threshold = near if np.array_equal(plane, [0.0, 0.0, 1.0]) else 0.0
+            start_value = float(plane @ first - threshold)
+            end_value = float(plane @ second - threshold)
+            if start_value < 0 and end_value < 0:
+                return None
+            if (start_value < 0) != (end_value < 0):
+                crossing = start_value / (start_value - end_value)
+                if start_value < 0:
+                    limits[0] = max(limits[0], crossing)
+                else:
+                    limits[1] = min(limits[1], crossing)
+                if limits[0] > limits[1]:
+                    return None
+        delta = second - first
+        return first + limits[0] * delta, first + limits[1] * delta
+
+    @staticmethod
     def handle_world_points():
         lx, wy = TABLE_LENGTH / 2, TABLE_WIDTH / 2
         inset = PERIMETER_LINE_WIDTH
@@ -257,8 +308,23 @@ class AnnotationStore:
         }
 
     def geometry(self, rotation, translation):
+        def overlay(points):
+            world_endpoints = np.asarray([points[0], points[-1]], float)
+            camera_endpoints = world_endpoints @ rotation.T + translation
+            clipped = self.clip_camera_segment_to_frustum(*camera_endpoints)
+            if clipped is None:
+                return []
+            camera_points = sampled_line(clipped[0], clipped[1], 512)
+            projected = np.asarray(self.camera.img_from_cam(camera_points, check_cheirality=False))
+            width, height = self.summary["dataset"]["image_size"]
+            in_image = (projected[:, 0] >= -.5) & (projected[:, 0] <= width-.5) & (
+                projected[:, 1] >= -.5
+            ) & (projected[:, 1] <= height-.5)
+            return [pixel.tolist() if valid else None
+                    for pixel, valid in zip(projected, in_image)]
+
         return {
-            name: [self.project(points, rotation, translation).tolist() for points in polylines]
+            name: [overlay(points) for points in polylines]
             for name, polylines in self.world_polylines().items()
         }
 
@@ -394,6 +460,11 @@ class AnnotationStore:
         stored = self.annotations["frames"].get(name)
         response = {
             "name": name,
+            "originalStill": self.original_still,
+            "overlayCamera": {
+                "parameters": self.camera.params[:9].tolist(),
+                "rayFov": self.sensor_ray_fov[::4].tolist(),
+            } if self.original_still else None,
             "imageUrl": f"/images/{name}",
             "imageSize": self.summary["dataset"]["image_size"],
             "proposed": {

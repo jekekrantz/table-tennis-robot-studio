@@ -168,10 +168,16 @@ function drawPolyline(points, colour, width, dash = [], closed = false, alpha = 
   ctx.lineCap = "round";
   ctx.setLineDash(dash);
   ctx.beginPath();
-  points.forEach((point, index) => {
+  let connected = false;
+  points.forEach((point) => {
+    if (!point) {
+      connected = false;
+      return;
+    }
     const screen = imageToScreen(point);
-    if (index === 0) ctx.moveTo(screen[0], screen[1]);
-    else ctx.lineTo(screen[0], screen[1]);
+    if (connected) ctx.lineTo(screen[0], screen[1]);
+    else ctx.moveTo(screen[0], screen[1]);
+    connected = true;
   });
   if (closed) ctx.closePath();
   ctx.stroke();
@@ -246,11 +252,104 @@ function linePoints(target) {
   return state.points[group];
 }
 
+function annotationPolyline(target) {
+  const camera = state.frame?.overlayCamera;
+  const controls = state.lineControls?.[target];
+  if (!camera || !controls) return linePoints(target);
+  const [group, rawIndex] = target.split(":");
+  const lineIndex = Number(rawIndex);
+  const proposedLine = state.frame.proposed.geometry[group]?.[
+    group === "outer" || group === "inner" ? lineIndex : 0
+  ];
+  // A manually extended correction line is not evidence that a physically
+  // invisible table edge enters the image. Respect the 3D frustum projection.
+  if (!proposedLine?.some(Boolean)) return [];
+  const [fx, fy, cx, cy, k1, k2, p1, p2, k3] = camera.parameters;
+  function distort([x, y]) {
+    const r2 = x*x + y*y;
+    const radial = 1 + r2*(k1 + r2*(k2 + r2*k3));
+    return [x*radial + 2*p1*x*y + p2*(r2 + 2*x*x),
+      y*radial + p1*(r2 + 2*y*y) + 2*p2*x*y];
+  }
+  function unproject([u, v]) {
+    const raw = [(u-cx)/fx, (v-cy)/fy];
+    let ray = raw.slice();
+    for (let i = 0; i < 15; i++) {
+      const predicted = distort(ray);
+      ray = ray.map((value, axis) => value + raw[axis] - predicted[axis]);
+    }
+    return ray;
+  }
+  const rayControls = Object.fromEntries(Object.entries(state.lineControls).map(([key, pair]) =>
+    [key, pair.map(unproject)]));
+  const index = lineIndex;
+  const current = rayControls[target];
+  if (!current) return [];
+  let endpointPairs;
+  if (group === "outer" || group === "inner") {
+    const previous = rayControls[`${group}:${(index + 3) % 4}`];
+    const next = rayControls[`${group}:${(index + 1) % 4}`];
+    endpointPairs = [
+      annotationCore.lineIntersection(previous[0], previous[1], current[0], current[1]),
+      annotationCore.lineIntersection(current[0], current[1], next[0], next[1]),
+    ];
+  } else {
+    const adjacent = group === "doubles" ? ["inner:3", "inner:1"] : ["inner:0", "inner:2"];
+    endpointPairs = adjacent.map((key) => {
+      const edge = rayControls[key];
+      return annotationCore.lineIntersection(current[0], current[1], edge[0], edge[1]);
+    });
+  }
+  if (endpointPairs.some((point) => !point)) return [];
+  const [a, b] = current;
+  const delta = b.map((value, axis) => value - a[axis]);
+  const length2 = delta[0]**2 + delta[1]**2;
+  if (!Number.isFinite(length2) || length2 < 1e-12) return [];
+  // Intersect the finite, corrected table edge with the image frustum in
+  // undistorted ray space. Pixel-space corner intersections are invalid under
+  // lens distortion and can send the correction line in the wrong direction.
+  const fov = camera.rayFov;
+  if (!Array.isArray(fov) || fov.length < 4) return [];
+  const fovExtent = fov.map((ray) =>
+    ((ray[0]-a[0])*delta[0] + (ray[1]-a[1])*delta[1])/length2);
+  const endpointExtent = endpointPairs.map((ray) =>
+    ((ray[0]-a[0])*delta[0] + (ray[1]-a[1])*delta[1])/length2);
+  const lo = Math.max(Math.min(...endpointExtent), Math.min(...fovExtent));
+  const hi = Math.min(Math.max(...endpointExtent), Math.max(...fovExtent));
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) return [];
+  function insideFov([x, y]) {
+    let inside = false;
+    for (let i = 0, j = fov.length - 1; i < fov.length; j = i++) {
+      const [xi, yi] = fov[i];
+      const [xj, yj] = fov[j];
+      if ((yi > y) !== (yj > y)
+          && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+  const points = [];
+  let inside = false;
+  for (let i = 0; i <= 256; i++) {
+    const t = lo + (hi-lo)*i/256;
+    const ray = a.map((value, axis) => value + t*delta[axis]);
+    const currentInside = insideFov(ray);
+    if (!currentInside) {
+      if (inside) points.push(null);
+      inside = false;
+      continue;
+    }
+    inside = true;
+    const [x, y] = distort(ray);
+    points.push([fx*x+cx, fy*y+cy]);
+  }
+  return points;
+}
+
 function drawAnnotationLine(definition) {
   const reliability = state.lineReliability?.[definition.target] || [true, true];
   const included = reliability.filter(Boolean).length;
   drawPolyline(
-    linePoints(definition.target),
+    annotationPolyline(definition.target),
     groupColours[definition.group],
     included === 0 ? 1.4 : 2.4,
     included === 2 ? [] : [6, 5],
@@ -343,9 +442,14 @@ function hitLine(screenPoint) {
   if (!state.points || !elements.showAnnotation.checked) return null;
   let best = null;
   lineDefinitions.forEach((definition) => {
-    const endpoints = linePoints(definition.target).map(imageToScreen);
-    const distance = annotationCore.pointSegmentDistance(
-      screenPoint, endpoints[0], endpoints[1]);
+    const points = annotationPolyline(definition.target);
+    let distance = Infinity;
+    for (let i = 1; i < points.length; i++) {
+      if (points[i-1] && points[i]) {
+        distance = Math.min(distance, annotationCore.pointSegmentDistance(
+          screenPoint, imageToScreen(points[i-1]), imageToScreen(points[i])));
+      }
+    }
     if (distance <= 12 && (!best || distance < best.distance)) {
       best = { target: definition.target, distance };
     }
@@ -381,6 +485,7 @@ function initializeControls() {
   if (!state.points || !state.image) return;
   state.lineControls = annotationCore.initializeLineControls(
     state.points, state.image.naturalWidth, state.image.naturalHeight);
+  if (state.frame.originalStill) Object.assign(state.lineControls, controlsFromGeometry(state.frame.proposed.geometry));
 }
 
 function restoreStoredControls(value) {
@@ -442,8 +547,18 @@ function controlsFromGeometry(geometry) {
     const [group, rawIndex] = definition.target.split(":");
     const index = Number(rawIndex);
     const polyline = geometry[group]?.[group === "outer" || group === "inner" ? index : 0];
-    if (!polyline?.length) return null;
-    const segment = [polyline[0], polyline[polyline.length - 1]];
+    if (!polyline?.length) continue;
+    if (state.frame.originalStill) {
+      const visible = polyline.filter((point) => point && point[0] >= 0 && point[1] >= 0
+        && point[0] < width && point[1] < height);
+      if (visible.length >= 2) {
+        controls[definition.target] = [.25, .75].map(t => visible[Math.round(t * (visible.length - 1))]);
+        continue;
+      }
+    }
+    const finite = polyline.filter(Boolean);
+    if (!finite.length) continue;
+    const segment = [finite[0], finite[finite.length - 1]];
     const visible = annotationCore.clipSegmentToImage(
       segment[0], segment[1], width, height);
     const source = visible || segment;
@@ -460,7 +575,7 @@ function applyUnsetControlDefaults(geometry) {
   if (!defaults || !state.lineControls || !state.lineControlNoiseSet) return;
   lineDefinitions.forEach(({ target }) => {
     for (let index = 0; index < 2; index += 1) {
-      if (!state.lineControlNoiseSet[target][index]) {
+      if (defaults[target] && !state.lineControlNoiseSet[target][index]) {
         state.lineControls[target][index] = defaults[target][index].slice();
       }
     }

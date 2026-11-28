@@ -11,25 +11,46 @@ alter normal drills, calibration, or the outcome-to-hardware solver.
 The shot-analysis window provides:
 
 - the same safe Start/Stop drill path used by the ordinary Run button;
-- immediate rear-camera capture with a 1080p/60 fps preference and an automatic video-only
-  fallback when microphone permission is unavailable;
+- immediate rear-camera capture with a 1080p/60 fps preference and an explicit
+  video-only mode when microphone capture is disabled;
 - switching among the cameras/lenses reported by Android;
 - lens-specific projected-table geometry derived from Camera2 sensor size and
   the focal length reported by the first completed frame, with a 78° fallback
   only when the device omits optical metadata;
 - approximate camera-distance, height-above-net and downward-pitch guides,
   initially set to 50 cm, 30 cm and 2°;
-- native H.264/AAC video/audio capture with direct file and dataset-ZIP export;
+- native video-only H.264 plus a separate 48 kHz mono PCM WAV, with direct file
+  and dataset-ZIP export;
+- a single-ball pilot that records 0.75 seconds before and 1.25 seconds after one
+  safely dispatched feed, with medium, short and fast/deep presets;
+- a selectable 0.5–2.0 ms tracking exposure; on cameras with manual-sensor
+  support the converged auto exposure is converted to a bounded manual ISO at
+  the requested shutter time;
 - monotonic timestamps for Nova state, log, active-shot and `0x05` served-ball
   events;
-- per-presented-frame video metadata while recording, capped at 30,000 entries;
+- per-presented-frame Camera2 metadata plus a semi-dense Y-plane brightness,
+  clipping and percentile diagnostic at the negotiated analysis-stream size;
+- monotonic AudioRecord timestamps, 10 ms RMS/peak envelopes and conservative
+  acoustic-impact candidates in the audio sidecar;
 - Android Camera2 characteristics for every lens, including intrinsic parameters
   when reported, distortion, sensor geometry, exposure/ISO ranges, focal lengths,
   apertures, stabilization modes and supported recording sizes;
 - synchronized native Android accelerometer, gyroscope, gravity,
   linear-acceleration, magnetic-field and rotation-vector samples;
 - manual still and empty-background reference capture;
-- six guided table landmarks: four corners followed by both net-post tops;
+- automatic camera-to-table extrinsic calibration from three stable full-resolution Camera2 stills,
+  low-ISO exposure brackets, measured IMU gravity and native OpenCV line detection,
+  with a manual six-landmark fallback;
+- a direct projected model of the four 20 mm table-border lines, their inner
+  edges, the centre line, net posts and the finite-width white net top string;
+- a robust coarse-to-fine image-pyramid fit that combines edge-normal image
+  gradients with estimated white-line and dark-table colour distributions;
+- line RANSAC over perimeter stripes, centre stripe, seam and net tape, followed
+  by multi-candidate refinement with fixed Camera2 intrinsics and IMU orientation;
+- six pyramid widths160,240,360,540,900,1280, then one still decoded to at most
+  2560px wide for final refinement. Progress, sampled candidates and per-level
+  costs/poses are retained. RANSAC fits remain labeled low-confidence prototypes
+  pending device validation; see `docs/ransac-table-calibration.md`;
 - an image-to-table homography from the first four landmarks;
 - a versioned JSON session log containing the active drill identity, selected
   model context, camera settings, calibration, events and frame timestamps; and
@@ -94,11 +115,11 @@ captured pre/post stills.
 Android sensor samples use the hardware `SensorEvent.timestamp` nanosecond clock
 and include simultaneous `elapsedRealtime` and epoch anchors, so they can be
 aligned with video-frame, robot-event and audio time. Rotation-vector sensors
-provide phone-orientation observations that can be combined with the marked
-table geometry to estimate camera extrinsic rotation.
+provide phone-orientation observations, and the automatic fit rejects calibration
+captures when gyroscope or linear-acceleration data indicate tripod motion.
 
-The Android app owns the preview, MP4/H.264/AAC recorder and still capture with
-Camera2. A single native preview component owns the clipped `SurfaceView` and
+The Android app owns the preview, video-only MP4/H.264 recorder, raw PCM/WAV
+recorder and still capture. A single native preview component owns the clipped `SurfaceView` and
 non-interactive guide overlay above the hardware WebView, so
 Samsung devices do not have to reveal a surface through a transparent WebView.
 The projected-table canvas is mirrored into a non-interactive native overlay;
@@ -108,7 +129,14 @@ Android layout updates. Camera startup is acknowledged only after Camera2
 returns its first completed frame. Every completed recording frame has a Camera2 result row containing its
 sensor timestamp, exposure time, ISO, frame duration, rolling-shutter skew,
 focus distance, focal length, aperture, AE/AWB/AF state, crop region and colour
-gains. These rows are drained into the JSON manifest once per second alongside
+gains, stabilization state, distortion-correction mode, rotate/crop state,
+zoom ratio, edge/noise processing and active physical lens ID. The shot-analysis
+profile requests the highest supported recording rate up to 60 fps, a fixed lens
+and 1× zoom, no stabilization, no automatic rotate/crop, fast distortion
+correction, minimal edge enhancement and fast noise reduction. Before an
+auto-calibration burst, AE/AWB and the converged focus distance are locked; the
+tracking profile instead locks focus and white balance and, where supported,
+uses the requested short manual exposure. These rows are drained into the JSON manifest once per second alongside
 the motion sensors. The browser-hosted web app keeps its existing browser APIs;
 camera dataset capture remains routed to the Android app.
 
@@ -132,14 +160,23 @@ lens rather than trusting stale JavaScript state.
    immediately.
 4. Select whether the tripod is on the left or right long side, viewed from the
    robot toward the player. Changing sides resets the viewpoint calibration.
-5. Select the closest camera lens, adjust the distance/height/pitch sliders until
-   the projected table is approximately aligned, then use **Mark table**. Tap the robot-end corners nearer
-   and farther from the camera, then the player-end corners farther and nearer
-   the camera. Finish with the nearer and farther net-post tops.
-6. With nobody in view, choose **Set empty background**.
-7. For an ad-hoc capture, start recording and start/stop the current drill. For
-   a comparable corpus, use **Record balanced dataset** and let it finish.
-8. Download the dataset files. Native recordings remain in private app storage
+5. Select the closest camera lens, keep the table clear, then choose
+   **Auto-calibrate table + camera**. Hold the tripod still while the progress
+   indicator locks the camera, collects three full-resolution frames and fits
+   from coarse to fine. Inspect the final
+   projected white borders and net string. The projection can be hidden with
+   **Show fitted table projection** after inspection.
+6. If the result is ambiguous, improve lighting or use **Mark manually**. Tap
+   the robot-end corners nearer and farther from the camera, then the player-end
+   corners farther and nearer the camera. Finish with the nearer and farther
+   net-post tops. The distance/height/pitch sliders remain useful for the manual
+   projected guide.
+7. With nobody in view, choose **Set empty background**.
+8. Start with **Record + fire one ball**. Review a medium no-spin clip and its
+   audio before trying the faster preset. For an ad-hoc sequence, start recording
+   and start/stop the current drill. For a comparable corpus, use **Record
+   balanced dataset** and let it finish.
+9. Download the dataset files. Native recordings remain in private app storage
    until **Clear stored artifacts** is used; logs and images are also available
    through retained browser artifacts when enabled.
 
@@ -147,10 +184,13 @@ lens rather than trusting stale JavaScript state.
 
 This release collects synchronized, inspectable evidence but does not yet:
 
-- detect or track the ball;
-- classify audio impacts;
-- solve camera intrinsics or airborne 3D position (reported factory intrinsics
-  and the manual table homography are recorded as inputs);
+- detect or track the ball in the image (the analysis stream currently records
+  only exposure/brightness diagnostics);
+- distinguish launcher, table-bounce, net and floor impacts; the WAV sidecar's
+  acoustic candidates are onset proposals, not final classifications;
+- replace factory camera intrinsics with a validated full lens calibration or
+  solve airborne 3D position. Auto-calibration rectifies its stills using the
+  reported Camera2 lens model; high-speed mode transfer remains unvalidated;
 - estimate speed, net clearance, landing position or spin; or
 - use captured data to create or command a Nova shot.
 
@@ -158,3 +198,17 @@ The next implementation stage should consume the recorded 2D observations and
 event-time likelihoods through the existing drag/Magnus motion model. Until that
 fit is validated against physical ground truth, the capture window must remain
 developer-only and diagnostic.
+
+## Camera configuration contract
+
+Calibration is tied to the applied Camera2 geometry, not just the logical camera
+ID. The saved signature includes the active physical camera, focal length, crop,
+zoom, stabilization, distortion correction, rotate/crop mode, recording size and
+still size. Reopening with a materially different signature clears the saved
+calibration instead of silently reusing incompatible extrinsics.
+
+The preferred JPEG stream is the largest recording-aspect-ratio size at or below
+20 megapixels. If a device cannot configure preview plus that JPEG output, camera
+startup retries without it and still capture falls back to the preview copy. The
+capture source and actual dimensions are written into the session evidence and
+shown with the calibration result.

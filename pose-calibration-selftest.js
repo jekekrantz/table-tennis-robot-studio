@@ -6,6 +6,19 @@ const table = { length: 2.74, width: 1.525, netHeight: .1525 };
 const base = { x: 0, y: 0, yawDeg: 0 };
 const uncertainty = { xCm: 5, yCm: 5, yawDeg: 3, landingCm: 5, measurementCm: 2 };
 const covariance = Pose.covarianceFromUncertainty(uncertainty);
+assert.deepStrictEqual(Pose.sanitizeCovariance(covariance, uncertainty), covariance, "a valid covariance must survive sanitizing");
+assert.deepStrictEqual(Pose.sanitizeCovariance(covariance.slice(0, 3), uncertainty), covariance, "obsolete 3x3 covariance must reset to the current 5x5 state");
+const invalidCorrelation = [
+  [1, .4030101, .3058620, .7781167, -.2167041],
+  [.4030101, 1, -.6143231, .6852951, -.9466018],
+  [.3058620, -.6143231, 1, -.6090477, .3869325],
+  [.7781167, .6852951, -.6090477, 1, .3265645],
+  [-.2167041, -.9466018, .3869325, .3265645, 1],
+];
+const indefiniteCovariance = covariance.map((row, rowIndex) => row.map((_, columnIndex) =>
+  invalidCorrelation[rowIndex][columnIndex] * Math.sqrt(covariance[rowIndex][rowIndex] * covariance[columnIndex][columnIndex])));
+assert.deepStrictEqual(Pose.sanitizeCovariance(indefiniteCovariance, uncertainty), covariance,
+  "an indefinite covariance with a positive determinant must reset instead of corrupting pose estimates");
 
 const candidates = Pose.targetCandidates(table, base, uncertainty);
 assert(candidates.length > 100, "calibration placement must be selected from a dense table grid, not a fixed target list");
