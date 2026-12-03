@@ -1,0 +1,32 @@
+{
+  "schema": "photometric-calibration-bundle/v1",
+  "id": "mock-full-res-still-jpeg",
+  "mode": "synthetic-full-res",
+  "imageSize": [4032, 3024],
+  "imageDomain": "native",
+  "captureProfileId": "synthetic-full-res-jpeg",
+  "processingProfileId": "mock-jpeg-upright-y8-v1",
+  "cropId": "jpeg-full-field",
+  "stabilizationId": "off",
+  "focusDistanceDiopters": 0.5,
+  "intensity": {
+    "channel": "Y",
+    "colorSpace": "normalized-luma-code",
+    "codeRange": [0.0, 1.0],
+    "bitDepth": 8,
+    "quantizationStep": 0.00392156862745098
+  },
+  "components": {
+    "geometry": {
+      "status": "mock",
+      "coordinateDomain": "native",
+      "cameraMatrix": [[3200.0, 0.0, 2015.5], [0.0, 3200.0, 1511.5], [0.0, 0.0, 1.0]],
+      "distortion": [0.0, 0.0, 0.0, 0.0, 0.0],
+      "notes": ["Full-resolution geometry is a separate synthetic mode."]
+    },
+    "response": {"status": "mock", "kind": "identity", "channel": "Y", "colorSpace": "normalized-luma-code"},
+    "psf": {"status": "absent"},
+    "timing": {"status": "absent", "rowTimingKind": "unavailable"},
+    "noise": {"status": "absent"}
+  }
+}

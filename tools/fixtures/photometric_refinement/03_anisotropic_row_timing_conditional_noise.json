@@ -1,0 +1,51 @@
+{
+  "schema": "photometric-calibration-bundle/v1",
+  "id": "mock-anisotropic-row-timing-conditional-noise",
+  "mode": "synthetic-row-timed-240",
+  "imageSize": [4, 4],
+  "imageDomain": "rectified",
+  "captureProfileId": "synthetic-yuv-luma-8bit",
+  "processingProfileId": "mock-row-timing-v1",
+  "intensity": {"channel": "Y", "colorSpace": "normalized-luma-code", "codeRange": [0.0, 1.0], "bitDepth": 8},
+  "components": {
+    "geometry": {
+      "status": "mock", "coordinateDomain": "rectified",
+      "cameraMatrix": [[900.0, 0.0, 1.5], [0.0, 900.0, 1.5], [0.0, 0.0, 1.0]],
+      "distortion": [0.0, 0.0, 0.0, 0.0, 0.0],
+      "nativeToRectified": [[1.0, 0.0, 2.0], [0.0, 1.0, 1.0], [0.0, 0.0, 1.0]],
+      "sourceRowLookup": [[100.0, 100.0, 100.0, 100.0], [101.0, 101.0, 101.0, 101.0], [102.0, 102.0, 102.0, 102.0], [103.0, 103.0, 103.0, 103.0]],
+      "cropId": "synthetic-crop", "stabilizationId": "off", "rectificationId": "synthetic-remap-v1"
+    },
+    "response": {"status": "mock", "kind": "identity", "channel": "Y", "colorSpace": "normalized-luma-code"},
+    "psf": {
+      "status": "mock", "kind": "gaussian", "covariance": [[0.49, 0.12], [0.12, 0.25]],
+      "coordinateDomain": "rectified", "radiometricDomain": "normalized-linear",
+      "pixelAreaIntegration": false, "samplingConvention": "point-sampled",
+      "includedComponents": ["synthetic-optical"]
+    },
+    "timing": {
+      "status": "mock", "nominalFps": 240.0, "exposureDurationSeconds": 0.004,
+      "timestampReference": "midpoint-of-exposure-at-center-row",
+      "exposureOffsetsSeconds": [-0.002, 0.0, 0.002],
+      "rowTimingKind": "row-table", "rowOffsetsSeconds": [-0.0015, -0.0005, 0.0005, 0.0015],
+      "rowCoordinateDomain": "native", "rowOffsetsOrigin": 100.0, "rowOffsetsStep": 1.0
+    },
+    "shading": {
+      "status": "mock", "kind": "spatial-gain-map",
+      "gainMap": [[0.8, 1.0], [1.0, 1.25]],
+      "coordinateDomain": "rectified", "radiometricDomain": "relative-linear",
+      "originXY": [0.0, 0.0], "spacingXY": [3.0, 3.0],
+      "normalization": "synthetic-zero-mean-log-gain",
+      "target": "scene-linear-radiance"
+    },
+    "noise": {
+      "status": "mock", "kind": "smooth-conditional",
+      "locationCoefficients": [0.0002, 0.0001, 0.00005, -0.00003, 0.00001],
+      "logAlphaCoefficients": [-6.0, 0.25, 0.2, -0.1, 0.15],
+      "logBetaCoefficients": [0.45, 0.03, 0.0, 0.0, 0.0],
+      "featureStencil": "3x3 Sobel /8, synthetic normalized luma",
+      "featureBorder": "synthetic no-border samples outside source image",
+      "gradientUnits": "normalized-code-per-pixel"
+    }
+  }
+}

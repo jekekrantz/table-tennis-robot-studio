@@ -1,0 +1,5 @@
+{
+  "schema": "monitor-camera-calibration/v99",
+  "cameraId": "synthetic-unsupported-camera",
+  "modes": {}
+}

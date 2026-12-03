@@ -1,0 +1,28 @@
+{
+  "schema": "photometric-calibration-bundle/v1",
+  "id": "mock-invalid-corrupt-lut",
+  "mode": "synthetic-invalid",
+  "imageSize": [1280, 720],
+  "imageDomain": "native",
+  "captureProfileId": "synthetic-yuv-luma-8bit",
+  "processingProfileId": "mock-invalid-v1",
+  "focusDistanceDiopters": 0.5,
+  "intensity": {"channel": "Y", "colorSpace": "normalized-luma-code", "codeRange": [0.0, 1.0], "bitDepth": 8},
+  "mismatchInputs": {
+    "wrongResolution": {"fullImageSize": [1920, 1080]},
+    "wrongCodeRange": {"codeRange": [0.0, 255.0]},
+    "wrongFocus": {"focusDistanceDiopters": 1.2},
+    "wrongProcessingProfile": {"processingProfileId": "different-h264-decoder"}
+  },
+  "components": {
+    "geometry": {"status": "mock", "coordinateDomain": "native"},
+    "response": {
+      "status": "mock", "kind": "lut", "channel": "Y", "colorSpace": "normalized-luma-code",
+      "linearSamples": [0.0, 0.5, 1.0], "codeSamples": [0.0, 0.8, 0.7],
+      "linearDomain": [0.0, 1.0], "codeDomain": [0.0, 1.0]
+    },
+    "psf": {"status": "mock", "kind": "identity", "coordinateDomain": "native", "radiometricDomain": "normalized-linear", "pixelAreaIntegration": false, "samplingConvention": "point-sampled"},
+    "timing": {"status": "absent", "rowTimingKind": "unavailable", "notes": ["No exposure timestamp mapping was supplied."]},
+    "noise": {"status": "absent", "kind": "constant", "alpha": 0.01, "beta": 2.0}
+  }
+}

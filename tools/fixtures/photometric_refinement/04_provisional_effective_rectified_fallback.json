@@ -1,0 +1,37 @@
+{
+  "schema": "photometric-calibration-bundle/v1",
+  "id": "mock-provisional-effective-rectified",
+  "mode": "synthetic-rectified-240",
+  "imageSize": [1280, 720],
+  "imageDomain": "rectified",
+  "captureProfileId": "synthetic-h264-luma-8bit",
+  "processingProfileId": "mock-rectified-h264-profile",
+  "intensity": {"channel": "Y", "colorSpace": "normalized-luma-code", "codeRange": [0.0, 1.0], "bitDepth": 8},
+  "components": {
+    "geometry": {"status": "provisional", "coordinateDomain": "rectified", "notes": ["Synthetic refit has no held-out physical validation."]},
+    "response": {
+      "status": "provisional", "kind": "lut", "channel": "Y", "colorSpace": "normalized-luma-code",
+      "linearSamples": [0.0, 0.25, 0.5, 0.75, 1.0],
+      "codeSamples": [0.02, 0.12, 0.34, 0.65, 1.0],
+      "linearDomain": [0.0, 1.0], "codeDomain": [0.02, 1.0], "blackLevel": 0.02,
+      "notes": ["Synthetic monotone LUT; extrapolation outside the sampled support is unsupported."]
+    },
+    "psf": {
+      "status": "provisional", "kind": "gaussian", "covariance": [[0.81, 0.0], [0.0, 0.81]],
+      "coordinateDomain": "rectified", "radiometricDomain": "normalized-code",
+      "pixelAreaIntegration": null, "samplingConvention": "unspecified",
+      "includedComponents": ["display", "sampling", "ISP", "codec"],
+      "notes": ["Effective sigma 0.9 px; included optical/display/sampling terms are not separated."]
+    },
+    "timing": {
+      "status": "provisional", "nominalFps": 240.0, "rowTimingKind": "unavailable",
+      "notes": ["Nominal fps only; timestamp correspondence and row mapping are unknown."]
+    },
+    "noise": {
+      "status": "provisional", "kind": "constant", "residualLocation": 0.0,
+      "alpha": 0.004, "beta": 2.0, "featureStencil": "synthetic-constant-fallback",
+      "gradientUnits": "normalized-code-per-pixel",
+      "notes": ["Explicit experimental constant-Gaussian fallback; not a fitted conditional noise model."]
+    }
+  }
+}

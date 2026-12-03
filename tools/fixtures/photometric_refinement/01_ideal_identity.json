@@ -1,0 +1,44 @@
+{
+  "schema": "photometric-calibration-bundle/v1",
+  "id": "mock-ideal-identity",
+  "mode": "synthetic-global-240",
+  "imageSize": [1280, 720],
+  "imageDomain": "native",
+  "captureProfileId": "synthetic-yuv-luma-8bit",
+  "processingProfileId": "mock-linear-luma-v1",
+  "cropId": "full-frame",
+  "stabilizationId": "off",
+  "focusDistanceDiopters": 0.5,
+  "intensity": {
+    "channel": "Y",
+    "colorSpace": "normalized-luma-code",
+    "codeRange": [0.0, 1.0],
+    "bitDepth": 8,
+    "quantizationStep": 0.00392156862745098
+  },
+  "components": {
+    "geometry": {
+      "status": "mock",
+      "coordinateDomain": "native",
+      "cameraMatrix": [[1000.0, 0.0, 639.5], [0.0, 1000.0, 359.5], [0.0, 0.0, 1.0]],
+      "distortion": [0.0, 0.0, 0.0, 0.0, 0.0],
+      "notes": ["Synthetic intrinsics; not fitted to a physical camera."]
+    },
+    "response": {"status": "mock", "kind": "identity", "channel": "Y", "colorSpace": "normalized-luma-code"},
+    "psf": {
+      "status": "mock", "kind": "identity", "coordinateDomain": "native",
+      "radiometricDomain": "normalized-linear", "pixelAreaIntegration": false,
+      "samplingConvention": "point-sampled", "includedComponents": []
+    },
+    "timing": {
+      "status": "mock", "nominalFps": 240.0, "exposureDurationSeconds": 0.004,
+      "timestampReference": "midpoint-of-exposure-at-center-row",
+      "exposureOffsetsSeconds": [-0.002, 0.0, 0.002], "rowTimingKind": "global"
+    },
+    "noise": {
+      "status": "mock", "kind": "constant", "residualLocation": 0.0,
+      "alpha": 0.002, "beta": 2.0, "featureStencil": "synthetic-identity",
+      "gradientUnits": "normalized-code-per-pixel"
+    }
+  }
+}

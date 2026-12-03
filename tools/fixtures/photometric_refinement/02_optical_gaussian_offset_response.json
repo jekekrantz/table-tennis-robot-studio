@@ -1,0 +1,35 @@
+{
+  "schema": "photometric-calibration-bundle/v1",
+  "id": "mock-optical-gaussian-offset-response",
+  "mode": "synthetic-global-240",
+  "imageSize": [1280, 720],
+  "imageDomain": "native",
+  "captureProfileId": "synthetic-yuv-luma-8bit",
+  "processingProfileId": "mock-optical-linear-light-v1",
+  "intensity": {"channel": "Y", "colorSpace": "normalized-luma-code", "codeRange": [0.0, 1.0], "bitDepth": 8},
+  "components": {
+    "geometry": {"status": "mock", "coordinateDomain": "native"},
+    "response": {
+      "status": "mock", "kind": "power-law-offset", "gamma": 1.8,
+      "blackLevel": 0.025, "gain": 0.95, "channel": "Y",
+      "colorSpace": "normalized-luma-code",
+      "notes": ["Synthetic nonlinear response with explicit black offset."]
+    },
+    "psf": {
+      "status": "mock", "kind": "gaussian", "covariance": [[0.81, 0.0], [0.0, 0.81]],
+      "coordinateDomain": "native", "radiometricDomain": "relative-linear",
+      "pixelAreaIntegration": true, "samplingConvention": "pixel-integrated",
+      "includedComponents": ["optical-gaussian"]
+    },
+    "timing": {
+      "status": "mock", "nominalFps": 240.0, "exposureDurationSeconds": 0.003,
+      "timestampReference": "midpoint-of-exposure-at-center-row",
+      "exposureOffsetsSeconds": [-0.0015, 0.0, 0.0015], "rowTimingKind": "global"
+    },
+    "noise": {
+      "status": "mock", "kind": "constant", "residualLocation": 0.0005,
+      "alpha": 0.0015, "beta": 1.6,
+      "featureStencil": "synthetic-identity", "gradientUnits": "normalized-code-per-pixel"
+    }
+  }
+}
