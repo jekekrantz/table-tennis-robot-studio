@@ -1,0 +1,98 @@
+{
+  "schema": "photometric-refinement-synthetic-fixture/v1",
+  "description": "Synthetic native-domain single-detection input for contract and adapter tests; no camera-calibration claim.",
+  "cameraProfile": {
+    "schema": "photometric-camera-profile/v1",
+    "profileId": "synthetic-native-luma-v1",
+    "version": "1",
+    "imageEncoding": {
+      "domain": "native",
+      "colorSpace": "effective-luma-code",
+      "originalBitDepth": 8,
+      "quantizationStep": 0.00392156862745098,
+      "clippingBounds": [0.0, 1.0]
+    },
+    "components": {
+      "geometry": {"id": "synthetic-circle", "version": "1", "status": "mock", "provenance": "synthetic fixture generator", "note": "circle geometry for API tests only"},
+      "response": {"id": "identity", "version": "1", "status": "mock", "provenance": "synthetic fixture generator", "note": "identity response"},
+      "psf": {"id": "identity", "version": "1", "status": "mock", "provenance": "synthetic fixture generator", "note": "no blur applied"},
+      "noise": {"id": "fixed-gaussian-as-ggd", "version": "1", "status": "mock", "provenance": "synthetic fixture generator", "note": "beta=2; not a fitted camera noise model"},
+      "timing": {"id": "unavailable", "version": "1", "status": "unavailable", "provenance": "not measured", "note": "no timestamp, exposure duration, or row timing supplied"}
+    }
+  },
+  "detectionInput": {
+    "schema": "photometric-refinement-input/v1",
+    "observedCode": [
+      [0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2],
+      [0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2],
+      [0.2,0.2,0.7019607843137254,0.7019607843137254,0.7019607843137254,0.7019607843137254,0.7019607843137254,0.2,0.2],
+      [0.2,0.2,0.2,0.7019607843137254,0.7019607843137254,0.7019607843137254,0.2,0.2,0.2],
+      [0.2,0.2,0.7019607843137254,0.7019607843137254,0.7019607843137254,0.7019607843137254,0.7019607843137254,0.2,0.2],
+      [0.2,0.2,0.2,0.7019607843137254,0.7019607843137254,0.7019607843137254,0.2,0.2,0.2],
+      [0.2,0.2,0.7019607843137254,0.7019607843137254,0.7019607843137254,0.7019607843137254,0.7019607843137254,0.2,0.2],
+      [0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2],
+      [0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2]
+    ],
+    "backgroundLocationCode": [
+      [0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2],
+      [0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2],
+      [0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2],
+      [0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2],
+      [0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2],
+      [0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2],
+      [0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2],
+      [0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2],
+      [0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2]
+    ],
+    "residualLocationCode": [
+      [0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0]
+    ],
+    "residualAlphaCode": [
+      [0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098],
+      [0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098],
+      [0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098],
+      [0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098],
+      [0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098],
+      [0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098],
+      [0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098],
+      [0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098],
+      [0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098,0.00392156862745098]
+    ],
+    "residualBeta": [
+      [2,2,2,2,2,2,2,2,2],[2,2,2,2,2,2,2,2,2],[2,2,2,2,2,2,2,2,2],
+      [2,2,2,2,2,2,2,2,2],[2,2,2,2,2,2,2,2,2],[2,2,2,2,2,2,2,2,2],
+      [2,2,2,2,2,2,2,2,2],[2,2,2,2,2,2,2,2,2],[2,2,2,2,2,2,2,2,2]
+    ],
+    "backgroundCount": null,
+    "validMask": [
+      [true,true,true,true,true,true,true,true,true],[true,true,true,true,true,true,true,true,true],
+      [true,true,true,true,true,true,true,true,true],[true,true,true,true,true,true,true,true,true],
+      [true,true,true,true,true,true,true,true,true],[true,true,true,true,true,true,true,true,true],
+      [true,true,true,true,true,true,true,true,true],[true,true,true,true,true,true,true,true,true],
+      [true,true,true,true,true,true,true,true,true]
+    ],
+    "roi": {"originXY": [48,37], "sizeWH": [9,9], "fullImageSizeWH": [1280,720], "scoringWindowXYXY": [1,1,8,8], "supportPaddingLTRB": [1,1,1,1]},
+    "imageDomain": "native",
+    "captureProfileId": "synthetic-native-luma-v1",
+    "observationPolicy": {
+      "validMaskPolicyId": "synthetic-all-in-frame-pixels-v1",
+      "saturatedPixelPolicy": "exclude",
+      "occludedPixelPolicy": "exclude",
+      "backgroundBorderPolicy": "already-processed-observed",
+      "provenance": "synthetic fixture generator"
+    },
+    "candidate": {"centerXY": [52.3,40.8], "extentXY": [4.5,4.5], "score": 7.0, "polarity": 1, "sourceId": "synthetic-seed"},
+    "frameMetadata": {"timestampSeconds": null, "timestampReference": null, "exposureDurationSeconds": null, "rowReadoutSeconds": null, "provenance": "unavailable"},
+    "initialRadiusPx": 2.0,
+    "initialExposureDisplacementXY": null
+  },
+  "truth": {
+    "modelId": "B0",
+    "centerXY": [52.0,41.0],
+    "radiusPx": 2.0,
+    "exposureDisplacementXY": [0.0,0.0],
+    "notes": "Deterministic binary disk embedded in a constant synthetic background; API/adapter fixture only."
+  }
+}
