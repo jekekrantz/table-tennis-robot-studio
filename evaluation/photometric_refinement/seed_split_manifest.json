@@ -1,0 +1,15 @@
+{
+  "developmentSeeds": [
+    51031,
+    51047,
+    51059
+  ],
+  "heldOutSeeds": [
+    91009,
+    91027,
+    91039
+  ],
+  "policy": "Held-out seeds are reserved for final model selection and must not tune model or thresholds.",
+  "schemaVersion": "photometric-seed-split-v1",
+  "splitId": "photometric-refinement-fixed-split-v1"
+}

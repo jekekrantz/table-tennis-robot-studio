@@ -1,0 +1,450 @@
+{
+  "arrayNames": {
+    "backgroundAlphaCode": {
+      "dtype": "float32",
+      "shape": [
+        64,
+        64
+      ]
+    },
+    "backgroundBeta": {
+      "dtype": "float32",
+      "shape": [
+        64,
+        64
+      ]
+    },
+    "backgroundLinear": {
+      "dtype": "float32",
+      "shape": [
+        64,
+        64
+      ]
+    },
+    "backgroundLocationCode": {
+      "dtype": "float32",
+      "shape": [
+        64,
+        64
+      ]
+    },
+    "backgroundReplicatesCode": {
+      "dtype": "float32",
+      "shape": [
+        4,
+        64,
+        64
+      ]
+    },
+    "effectiveCoverage": {
+      "dtype": "float32",
+      "shape": [
+        64,
+        64
+      ]
+    },
+    "foregroundContributionLinear": {
+      "dtype": "float32",
+      "shape": [
+        64,
+        64
+      ]
+    },
+    "foregroundRadianceLinear": {
+      "dtype": "float32",
+      "shape": [
+        64,
+        64
+      ]
+    },
+    "observationAlphaCode": {
+      "dtype": "float32",
+      "shape": [
+        64,
+        64
+      ]
+    },
+    "observationBeta": {
+      "dtype": "float32",
+      "shape": [
+        64,
+        64
+      ]
+    },
+    "observedClippedMask": {
+      "dtype": "bool",
+      "shape": [
+        64,
+        64
+      ]
+    },
+    "observedCode": {
+      "dtype": "float32",
+      "shape": [
+        64,
+        64
+      ]
+    },
+    "observedCodeClean": {
+      "dtype": "float32",
+      "shape": [
+        64,
+        64
+      ]
+    },
+    "observedLinear": {
+      "dtype": "float32",
+      "shape": [
+        64,
+        64
+      ]
+    },
+    "outlierMask": {
+      "dtype": "bool",
+      "shape": [
+        64,
+        64
+      ]
+    },
+    "prePsfCoverage": {
+      "dtype": "float32",
+      "shape": [
+        64,
+        64
+      ]
+    }
+  },
+  "cameraProfile": {
+    "geometry": {
+      "coordinateMode": "rectified",
+      "rollingShutterMapping": "mock-known",
+      "status": "mock"
+    },
+    "noise": {
+      "conditionalMapsProvided": true,
+      "id": "ggd-mock",
+      "scaleUnits": "normalized-code-values",
+      "status": "mock"
+    },
+    "profileId": "synthetic-mock-profile-v1",
+    "provenance": "synthetic-truth generator; not a camera measurement",
+    "psf": {
+      "covariancePx2": [
+        [
+          0.81,
+          0.0
+        ],
+        [
+          0.0,
+          0.81
+        ]
+      ],
+      "id": "spatially-varying-gaussian-mock",
+      "spatialVariationFraction": 0.18,
+      "status": "mock"
+    },
+    "response": {
+      "gain": 1.0,
+      "gamma": 1.0,
+      "id": "power-law-offset-mock",
+      "offset": 0.0,
+      "status": "mock"
+    },
+    "schemaVersion": "photometric-camera-profile-v1",
+    "status": "mock",
+    "timing": {
+      "rollingShutterSpanExposure": 0.65,
+      "status": "mock"
+    }
+  },
+  "detectionInputMetadata": {
+    "candidateCenterXY": [
+      288.25,
+      223.0
+    ],
+    "candidateExposureDisplacementXY": null,
+    "candidateRadiusPx": 5.75,
+    "captureProfileId": "synthetic-mock-profile-v1",
+    "frameMetadata": {
+      "bitDepth": 8,
+      "centerTimeConvention": "exposure midpoint at center row",
+      "clippingBoundsCode": [
+        0.0,
+        1.0
+      ],
+      "colorSpace": "synthetic scalar luma code",
+      "exposureSeconds": 0.004,
+      "frameTimestampSeconds": null,
+      "quantizationStepCode": 0.00392156862745098,
+      "rollingShutterMappingStatus": "mock-known",
+      "rollingShutterSpanExposure": 0.65,
+      "timestampMappingStatus": "unavailable"
+    },
+    "fullImageSize": [
+      1280,
+      720
+    ],
+    "imageDomain": "rectified-luma-normalized-code",
+    "roiOriginXY": [
+      256,
+      192
+    ],
+    "roiPaddedSupportPx": 6,
+    "roiPaddingPolicy": "reflect at ROI convolution boundary; scored pixels exclude the declared PSF support",
+    "schemaVersion": "photometric-detection-input-v1",
+    "scoringWindow": [
+      6,
+      6,
+      58,
+      58
+    ],
+    "validityAndClippingPolicy": "all in-ROI pixels remain valid; clipping is recorded and handled by the selected likelihood"
+  },
+  "modelSpec": {
+    "backgroundCompositorId": "local-blurred-background-approximation",
+    "basisId": "SH2",
+    "exposureId": "uniform-line",
+    "geometryId": "perspective-sphere",
+    "likelihoodId": "background-ggd",
+    "modelId": "B1",
+    "options": {
+      "purpose": "synthetic benchmark input",
+      "status": "mock"
+    },
+    "priors": {},
+    "psfId": "gaussian-covariance",
+    "responseId": "power-law-offset",
+    "schemaVersion": "photometric-model-spec-v1"
+  },
+  "truth": {
+    "caseId": "rolling-perspective-varying-psf",
+    "parameterTruth": {
+      "affineMapFromUnitDiskPx": [
+        [
+          5.0,
+          0.0
+        ],
+        [
+          0.0,
+          5.0
+        ]
+      ],
+      "apparentShapeMatrixPx2": [
+        [
+          25.0,
+          0.0
+        ],
+        [
+          0.0,
+          25.0
+        ]
+      ],
+      "appearanceBasisId": "SH2",
+      "appearanceCoefficientsRelativeLinear": [
+        0.8999999999999999,
+        0.025,
+        -0.018,
+        0.065,
+        0.012,
+        -0.008,
+        0.007,
+        0.006,
+        -0.005
+      ],
+      "areaEquivalentRadiusPx": 5.0,
+      "backgroundClippedFraction": 0.0,
+      "ballPresent": true,
+      "blurToDiameter": 0.5385164807134504,
+      "centerLocalXY": [
+        31.5,
+        31.5
+      ],
+      "centerTimeConvention": "exposure midpoint at center row",
+      "centerXY": [
+        287.5,
+        223.5
+      ],
+      "correlatedBrightnessOffsetCode": 0.0,
+      "correlatedDisplacementXYPx": [
+        0.0,
+        0.0
+      ],
+      "diameterPx": 10.0,
+      "exposureDisplacementNormPx": 5.385164807134504,
+      "exposureDisplacementXYPx": [
+        5.0,
+        -2.0
+      ],
+      "exposureSeconds": 0.004,
+      "foregroundClippedFraction": 0.0,
+      "generatedROI": {
+        "fixedScoringWindowXYXY": [
+          6,
+          6,
+          58,
+          58
+        ],
+        "originXY": [
+          256,
+          192
+        ],
+        "paddedSupportPx": 6,
+        "paddingPolicy": "reflect",
+        "sizeWH": [
+          64,
+          64
+        ]
+      },
+      "noiseAlphaCodeUnits": "normalized-code-values",
+      "noiseBetaConvention": "p(e)=beta/(2*alpha*Gamma(1/beta))*exp(-(|e|/alpha)^beta)",
+      "noiseFamily": "ggd",
+      "observedClippedFraction": 0.0,
+      "opticalPsfCovariancePx2": [
+        [
+          0.81,
+          0.0
+        ],
+        [
+          0.0,
+          0.81
+        ]
+      ],
+      "outlierPixelCount": 0,
+      "perspectiveDistanceOverRadius": 14.0,
+      "psfSpatialVariationFraction": 0.18,
+      "quantizationBits": 8,
+      "quantizationStepCode": 0.00392156862745098,
+      "response": {
+        "gain": 1.0,
+        "gamma": 1.0,
+        "id": "power-law-offset",
+        "offset": 0.0
+      },
+      "roiOriginXY": [
+        256,
+        192
+      ],
+      "roiSizeWH": [
+        64,
+        64
+      ],
+      "rollingShutterSpanExposure": 0.65,
+      "sceneVariabilityFractionOfBackgroundScale": 0.2,
+      "scoringWindowXYXY": [
+        6,
+        6,
+        58,
+        58
+      ],
+      "semiAxesPx": [
+        5.0,
+        5.0
+      ],
+      "syntheticArtifactSettings": {
+        "codecBlockStdCode": 0.0,
+        "correlatedBrightnessStdCode": 0.0,
+        "logoSeamAmplitude": 0.07,
+        "meaning": "generic synthetic perturbations; not a model of any specific camera ISP",
+        "outlierProbability": 0.0
+      }
+    },
+    "schemaVersion": "photometric-synthetic-truth-v1",
+    "seed": 72528,
+    "seedGroup": "development",
+    "spec": {
+      "appearance_order": 2,
+      "appearance_sh2": [
+        0.012,
+        -0.008,
+        0.007,
+        0.006,
+        -0.005
+      ],
+      "appearance_tilt_xyz": [
+        0.025,
+        -0.018,
+        0.065
+      ],
+      "background_edge_angle_deg": 72.0,
+      "background_edge_contrast": 0.36,
+      "background_edge_offset_px": 0.0,
+      "background_gradient_xy": [
+        0.0015,
+        -0.0008
+      ],
+      "background_kind": "edge",
+      "background_level": 0.42,
+      "background_replicates": 4,
+      "ball_contrast": 0.3,
+      "ball_present": true,
+      "calibration_available": true,
+      "candidate_blur_px": null,
+      "candidate_offset_xy": [
+        0.75,
+        -0.5
+      ],
+      "candidate_radius_scale": 1.15,
+      "case_id": "rolling-perspective-varying-psf",
+      "center_offset_from_patch_center_xy": [
+        0.0,
+        0.0
+      ],
+      "codec_block_std_code": 0.0,
+      "correlated_brightness_std_code": 0.0,
+      "correlated_displacement_std_px": 0.0,
+      "diameter_px": 10,
+      "displacement_px": [
+        5.0,
+        -2.0
+      ],
+      "exposure_samples": 9,
+      "exposure_seconds": 0.004,
+      "full_image_size": [
+        1280,
+        720
+      ],
+      "high_frequency_shading_amplitude": 0.0,
+      "logo_seam_amplitude": 0.07,
+      "logo_seam_angle_deg": 27.0,
+      "noise_alpha_code": 0.007058823529411765,
+      "noise_beta": 1.5,
+      "noise_family": "ggd",
+      "nonlambertian_amplitude": 0.0,
+      "occlusion_fraction": 0.0,
+      "outlier_probability": 0.0,
+      "patch_height": 64,
+      "patch_width": 64,
+      "perspective_distance_over_radius": 14.0,
+      "psf_covariance_px2": [
+        [
+          0.81,
+          0.0
+        ],
+        [
+          0.0,
+          0.81
+        ]
+      ],
+      "psf_spatial_variation_fraction": 0.18,
+      "quantization_bits": 8,
+      "radius_change_fraction": 0.0,
+      "response_gain": 1.0,
+      "response_gamma": 1.0,
+      "response_offset": 0.0,
+      "roi_origin_xy": [
+        256,
+        192
+      ],
+      "rolling_shutter_span_exposure": 0.65,
+      "scene_variability_fraction": 0.2,
+      "shape_angle_deg": 0.0,
+      "shape_aspect_ratio": 1.0,
+      "subpixel_center_xy": [
+        0.0,
+        0.0
+      ]
+    },
+    "status": "synthetic-mock",
+    "supersample": 6
+  }
+}

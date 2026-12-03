@@ -1,0 +1,3230 @@
+{
+  "limitations": [
+    "All generated images are synthetic and mock-labelled; no real-camera measurement is implied.",
+    "A candidate-baseline run is not a photometric refinement result.",
+    "Detection ROC/PR, when available, are ranking metrics and are not calibrated probabilities.",
+    "Peak allocation bytes cover Python-traced allocations only, not NumPy/SciPy native memory."
+  ],
+  "metadata": {
+    "commands": {
+      "ablation": "python -m tools.photometric_refinement_validation --suite random --seed-group development --count 128 --refiner package.module:factory --ablation",
+      "randomDevelopment": "python -m tools.photometric_refinement_validation --suite random --seed-group development --count 128",
+      "randomHeldOut": "python -m tools.photometric_refinement_validation --suite random --seed-group heldout --count 128",
+      "smoke": "python -m tools.photometric_refinement_validation --suite smoke"
+    },
+    "fixtureCount": 18,
+    "fixtureGenerationSeconds": {
+      "affine-sh2-occluded": 0.5789931809995323,
+      "bright-clipping": 0.5698413748759776,
+      "d04-zero-flat": 0.6082191769964993,
+      "d06-halfpx-gradient": 0.5719105980824679,
+      "d08-onepx-texture": 0.5772679580841213,
+      "d08-sixteen-px-motion": 0.5740741840563715,
+      "d10-two-px-edge": 0.5711377500556409,
+      "d15-four-px-negative": 0.5739678319077939,
+      "d20-eight-px-positive": 0.9586169139947742,
+      "d20-twentyfour-px-motion": 0.5779593188781291,
+      "dark-clipping": 0.572067340137437,
+      "hard-negative-edge": 0.5683791898190975,
+      "hard-negative-texture": 0.5725839221850038,
+      "missing-calibration": 0.569346466101706,
+      "near-zero-contrast": 0.5690084549132735,
+      "noise-outliers-response": 0.5694215300027281,
+      "roi-border-support": 0.5697602210566401,
+      "rolling-perspective-varying-psf": 1.2525486391969025
+    },
+    "fixtureSpecs": [
+      {
+        "appearance_order": 1,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 0.0,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "flat",
+        "background_level": 0.42,
+        "background_replicates": 4,
+        "ball_contrast": 0.36,
+        "ball_present": true,
+        "calibration_available": true,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "d04-zero-flat",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 4,
+        "displacement_px": [
+          0.0,
+          0.0
+        ],
+        "exposure_samples": 9,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "ggd",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.0,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 1.0,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "appearance_order": 1,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 0.0,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "gradient",
+        "background_level": 0.42,
+        "background_replicates": 4,
+        "ball_contrast": -0.32,
+        "ball_present": true,
+        "calibration_available": true,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "d06-halfpx-gradient",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 6,
+        "displacement_px": [
+          0.5,
+          0.0
+        ],
+        "exposure_samples": 9,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "ggd",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.0,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 1.0,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.25,
+          -0.25
+        ]
+      },
+      {
+        "appearance_order": 1,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 0.0,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "texture",
+        "background_level": 0.42,
+        "background_replicates": 4,
+        "ball_contrast": 0.24,
+        "ball_present": true,
+        "calibration_available": true,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "d08-onepx-texture",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 8,
+        "displacement_px": [
+          0.0,
+          1.0
+        ],
+        "exposure_samples": 9,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "ggd",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.0,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 0.82,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "appearance_order": 1,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 42,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": -0.5,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "edge",
+        "background_level": 0.42,
+        "background_replicates": 4,
+        "ball_contrast": -0.25,
+        "ball_present": true,
+        "calibration_available": true,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "d10-two-px-edge",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 10,
+        "displacement_px": [
+          1.414,
+          1.414
+        ],
+        "exposure_samples": 9,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "ggd",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.0,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 1.18,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "appearance_order": 1,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 0.0,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "gradient",
+        "background_level": 0.42,
+        "background_replicates": 4,
+        "ball_contrast": -0.3,
+        "ball_present": true,
+        "calibration_available": true,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "d15-four-px-negative",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 15,
+        "displacement_px": [
+          4.0,
+          0.0
+        ],
+        "exposure_samples": 9,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "ggd",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.0,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 1.0,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "appearance_order": 1,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 90,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "edge",
+        "background_level": 0.42,
+        "background_replicates": 4,
+        "ball_contrast": 0.27,
+        "ball_present": true,
+        "calibration_available": true,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "d20-eight-px-positive",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 20,
+        "displacement_px": [
+          0.0,
+          8.0
+        ],
+        "exposure_samples": 9,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "ggd",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.0,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            1.21,
+            0.0
+          ],
+          [
+            0.0,
+            0.64
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 1.0,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "appearance_order": 1,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 25,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "edge",
+        "background_level": 0.42,
+        "background_replicates": 4,
+        "ball_contrast": 0.2,
+        "ball_present": true,
+        "calibration_available": true,
+        "candidate_blur_px": [
+          1.0,
+          0.0
+        ],
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "d08-sixteen-px-motion",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 8,
+        "displacement_px": [
+          12.0,
+          10.583005
+        ],
+        "exposure_samples": 13,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "ggd",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.0,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 1.0,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "appearance_order": 1,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 0.0,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "gradient",
+        "background_level": 0.42,
+        "background_replicates": 4,
+        "ball_contrast": -0.24,
+        "ball_present": true,
+        "calibration_available": true,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "d20-twentyfour-px-motion",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 20,
+        "displacement_px": [
+          0.0,
+          24.0
+        ],
+        "exposure_samples": 17,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "ggd",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.0,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 0.9,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "appearance_order": 2,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 0.0,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "texture",
+        "background_level": 0.42,
+        "background_replicates": 4,
+        "ball_contrast": 0.25,
+        "ball_present": true,
+        "calibration_available": true,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "affine-sh2-occluded",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 10,
+        "displacement_px": [
+          3.0,
+          -2.0
+        ],
+        "exposure_samples": 9,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "ggd",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.18,
+        "outlier_probability": 0.0,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 1.0,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 31,
+        "shape_aspect_ratio": 1.22,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "appearance_order": 1,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 117,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "edge",
+        "background_level": 0.42,
+        "background_replicates": 4,
+        "ball_contrast": 0.006,
+        "ball_present": true,
+        "calibration_available": true,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "near-zero-contrast",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 8,
+        "displacement_px": [
+          2.0,
+          0.0
+        ],
+        "exposure_samples": 9,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "heteroscedastic",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.0,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 1.0,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "appearance_order": 1,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 0.0,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "gradient",
+        "background_level": 0.42,
+        "background_replicates": 4,
+        "ball_contrast": -0.26,
+        "ball_present": true,
+        "calibration_available": true,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "noise-outliers-response",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.001,
+        "correlated_brightness_std_code": 0.003,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 6,
+        "displacement_px": [
+          0.0,
+          4.0
+        ],
+        "exposure_samples": 9,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "heteroscedastic",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.006,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 1.2,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "appearance_order": 1,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 0.0,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "gradient",
+        "background_level": 0.42,
+        "background_replicates": 4,
+        "ball_contrast": 0.3,
+        "ball_present": true,
+        "calibration_available": false,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "missing-calibration",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 10,
+        "displacement_px": [
+          5.0,
+          0.0
+        ],
+        "exposure_samples": 9,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "ggd",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.0,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 1.0,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "appearance_order": 1,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 55,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "edge",
+        "background_level": 0.42,
+        "background_replicates": 4,
+        "ball_contrast": -0.25,
+        "ball_present": false,
+        "calibration_available": true,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "hard-negative-edge",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 8,
+        "displacement_px": [
+          0.0,
+          0.0
+        ],
+        "exposure_samples": 9,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "ggd",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.0,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 1.0,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "appearance_order": 1,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 0.0,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "texture",
+        "background_level": 0.42,
+        "background_replicates": 4,
+        "ball_contrast": 0.3,
+        "ball_present": false,
+        "calibration_available": true,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "hard-negative-texture",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 15,
+        "displacement_px": [
+          0.0,
+          0.0
+        ],
+        "exposure_samples": 9,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "heteroscedastic",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.001,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 1.0,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "appearance_order": 1,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 0.0,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "gradient",
+        "background_level": 0.42,
+        "background_replicates": 4,
+        "ball_contrast": 0.3,
+        "ball_present": true,
+        "calibration_available": true,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "roi-border-support",
+        "center_offset_from_patch_center_xy": [
+          -22.5,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 6,
+        "displacement_px": [
+          0.5,
+          0.0
+        ],
+        "exposure_samples": 9,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.004705882352941176,
+        "noise_beta": 1.5,
+        "noise_family": "ggd",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.0,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 1.0,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "appearance_order": 1,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 0.0,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "flat",
+        "background_level": 0.91,
+        "background_replicates": 4,
+        "ball_contrast": 0.15,
+        "ball_present": true,
+        "calibration_available": true,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "bright-clipping",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 8,
+        "displacement_px": [
+          0.0,
+          0.0
+        ],
+        "exposure_samples": 9,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "heteroscedastic",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.0,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.08,
+        "response_gamma": 0.94,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "appearance_order": 1,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 0.0,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "flat",
+        "background_level": 0.045,
+        "background_replicates": 4,
+        "ball_contrast": -0.08,
+        "ball_present": true,
+        "calibration_available": true,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "dark-clipping",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 8,
+        "displacement_px": [
+          0.0,
+          0.0
+        ],
+        "exposure_samples": 9,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.0,
+        "logo_seam_angle_deg": 0.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "ggd",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.0,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": null,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.0,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 1.0,
+        "response_offset": 0.015,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.0,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "appearance_order": 2,
+        "appearance_sh2": [
+          0.012,
+          -0.008,
+          0.007,
+          0.006,
+          -0.005
+        ],
+        "appearance_tilt_xyz": [
+          0.025,
+          -0.018,
+          0.065
+        ],
+        "background_edge_angle_deg": 72.0,
+        "background_edge_contrast": 0.36,
+        "background_edge_offset_px": 0.0,
+        "background_gradient_xy": [
+          0.0015,
+          -0.0008
+        ],
+        "background_kind": "edge",
+        "background_level": 0.42,
+        "background_replicates": 4,
+        "ball_contrast": 0.3,
+        "ball_present": true,
+        "calibration_available": true,
+        "candidate_blur_px": null,
+        "candidate_offset_xy": [
+          0.75,
+          -0.5
+        ],
+        "candidate_radius_scale": 1.15,
+        "case_id": "rolling-perspective-varying-psf",
+        "center_offset_from_patch_center_xy": [
+          0.0,
+          0.0
+        ],
+        "codec_block_std_code": 0.0,
+        "correlated_brightness_std_code": 0.0,
+        "correlated_displacement_std_px": 0.0,
+        "diameter_px": 10,
+        "displacement_px": [
+          5.0,
+          -2.0
+        ],
+        "exposure_samples": 9,
+        "exposure_seconds": 0.004,
+        "full_image_size": [
+          1280,
+          720
+        ],
+        "high_frequency_shading_amplitude": 0.0,
+        "logo_seam_amplitude": 0.07,
+        "logo_seam_angle_deg": 27.0,
+        "noise_alpha_code": 0.007058823529411765,
+        "noise_beta": 1.5,
+        "noise_family": "ggd",
+        "nonlambertian_amplitude": 0.0,
+        "occlusion_fraction": 0.0,
+        "outlier_probability": 0.0,
+        "patch_height": 64,
+        "patch_width": 64,
+        "perspective_distance_over_radius": 14.0,
+        "psf_covariance_px2": [
+          [
+            0.81,
+            0.0
+          ],
+          [
+            0.0,
+            0.81
+          ]
+        ],
+        "psf_spatial_variation_fraction": 0.18,
+        "quantization_bits": 8,
+        "radius_change_fraction": 0.0,
+        "response_gain": 1.0,
+        "response_gamma": 1.0,
+        "response_offset": 0.0,
+        "roi_origin_xy": [
+          256,
+          192
+        ],
+        "rolling_shutter_span_exposure": 0.65,
+        "scene_variability_fraction": 0.2,
+        "shape_angle_deg": 0.0,
+        "shape_aspect_ratio": 1.0,
+        "subpixel_center_xy": [
+          0.0,
+          0.0
+        ]
+      }
+    ],
+    "modelIds": [
+      "candidate-baseline"
+    ],
+    "refiner": "candidate-baseline-mock",
+    "refinerIsProduction": false,
+    "refinerVerification": "explicit candidate baseline mock",
+    "seedGroup": "development",
+    "seedManifest": {
+      "developmentSeeds": [
+        51031,
+        51047,
+        51059
+      ],
+      "heldOutSeeds": [
+        91009,
+        91027,
+        91039
+      ],
+      "policy": "Held-out seeds are reserved for final model selection and must not tune model or thresholds.",
+      "schemaVersion": "photometric-seed-split-v1",
+      "splitId": "photometric-refinement-fixed-split-v1"
+    },
+    "spatialSupersample": 6,
+    "splitId": "photometric-refinement-fixed-split-v1",
+    "suite": "smoke"
+  },
+  "records": [
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": false,
+      "backgroundKind": "flat",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": true,
+      "blurNormPx": 0.0,
+      "blurToDiameter": 0.0,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "d04-zero-flat",
+      "centerErrorNormPx": 0.9013878188659973,
+      "centerErrorXpx": 0.75,
+      "centerErrorYpx": -0.5,
+      "centerEstimateXY": [
+        288.25,
+        223.0
+      ],
+      "contrast": 0.36,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 4.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "ggd",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 2032,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": 0.2999999999999998,
+      "responseGamma": 1.0,
+      "runtimeSeconds": 1.4268094673752785e-05,
+      "seed": 72001,
+      "seedGroup": "development",
+      "semiAxesErrorPx": [
+        0.2999999999999998,
+        0.2999999999999998
+      ],
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": "unavailable"
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "cold-first-call",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": false,
+      "backgroundKind": "gradient",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": true,
+      "blurNormPx": 0.5,
+      "blurToDiameter": 0.08333333333333333,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "d06-halfpx-gradient",
+      "centerErrorNormPx": 0.9013878188659973,
+      "centerErrorXpx": 0.75,
+      "centerErrorYpx": -0.5,
+      "centerEstimateXY": [
+        288.5,
+        222.75
+      ],
+      "contrast": -0.32,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 6.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "ggd",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1512,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": 0.4499999999999993,
+      "responseGamma": 1.0,
+      "runtimeSeconds": 5.390960723161697e-06,
+      "seed": 72032,
+      "seedGroup": "development",
+      "semiAxesErrorPx": [
+        0.44999999999999973,
+        0.44999999999999973
+      ],
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": "unavailable"
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "warm",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": false,
+      "backgroundKind": "texture",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": true,
+      "blurNormPx": 1.0,
+      "blurToDiameter": 0.125,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "d08-onepx-texture",
+      "centerErrorNormPx": 0.9013878188659973,
+      "centerErrorXpx": 0.75,
+      "centerErrorYpx": -0.5,
+      "centerEstimateXY": [
+        288.25,
+        223.0
+      ],
+      "contrast": 0.24,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 8.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "ggd",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1344,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": 0.6000000000000001,
+      "responseGamma": 0.82,
+      "runtimeSeconds": 4.338100552558899e-06,
+      "seed": 72063,
+      "seedGroup": "development",
+      "semiAxesErrorPx": [
+        0.5999999999999996,
+        0.5999999999999996
+      ],
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": "unavailable"
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "warm",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": true,
+      "backgroundKind": "edge",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": true,
+      "blurNormPx": 1.9996979771955563,
+      "blurToDiameter": 0.19996979771955564,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "d10-two-px-edge",
+      "centerErrorNormPx": 0.9013878188659973,
+      "centerErrorXpx": 0.75,
+      "centerErrorYpx": -0.5,
+      "centerEstimateXY": [
+        288.25,
+        223.0
+      ],
+      "contrast": -0.25,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 10.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "ggd",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1344,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": 0.75,
+      "responseGamma": 1.18,
+      "runtimeSeconds": 4.207948222756386e-06,
+      "seed": 72094,
+      "seedGroup": "development",
+      "semiAxesErrorPx": [
+        0.75,
+        0.75
+      ],
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": "unavailable"
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "warm",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": false,
+      "backgroundKind": "gradient",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": true,
+      "blurNormPx": 4.0,
+      "blurToDiameter": 0.26666666666666666,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "d15-four-px-negative",
+      "centerErrorNormPx": 0.9013878188659973,
+      "centerErrorXpx": 0.75,
+      "centerErrorYpx": -0.5,
+      "centerEstimateXY": [
+        288.25,
+        223.0
+      ],
+      "contrast": -0.3,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 15.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "ggd",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1344,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": 1.1250000000000009,
+      "responseGamma": 1.0,
+      "runtimeSeconds": 3.7581194192171097e-06,
+      "seed": 72125,
+      "seedGroup": "development",
+      "semiAxesErrorPx": [
+        1.125,
+        1.125
+      ],
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": "unavailable"
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "warm",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": true,
+      "backgroundKind": "edge",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": true,
+      "blurNormPx": 8.0,
+      "blurToDiameter": 0.4,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "d20-eight-px-positive",
+      "centerErrorNormPx": 0.9013878188659973,
+      "centerErrorXpx": 0.75,
+      "centerErrorYpx": -0.5,
+      "centerEstimateXY": [
+        288.25,
+        223.0
+      ],
+      "contrast": 0.27,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 20.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "ggd",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1344,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": 1.4999999999999982,
+      "responseGamma": 1.0,
+      "runtimeSeconds": 3.4461263567209244e-06,
+      "seed": 72156,
+      "seedGroup": "development",
+      "semiAxesErrorPx": [
+        1.5,
+        1.5
+      ],
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": "unavailable"
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "warm",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": true,
+      "backgroundKind": "edge",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": true,
+      "blurNormPx": 15.999999838438281,
+      "blurToDiameter": 1.9999999798047852,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": 15.264337353125585,
+      "candidateBlurSeedXY": [
+        1.0,
+        0.0
+      ],
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "d08-sixteen-px-motion",
+      "centerErrorNormPx": 0.9013878188659973,
+      "centerErrorXpx": 0.75,
+      "centerErrorYpx": -0.5,
+      "centerEstimateXY": [
+        288.25,
+        223.0
+      ],
+      "contrast": 0.2,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 8.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "ggd",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1344,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": 0.6000000000000001,
+      "responseGamma": 1.0,
+      "runtimeSeconds": 3.4261029213666916e-06,
+      "seed": 72187,
+      "seedGroup": "development",
+      "semiAxesErrorPx": [
+        0.5999999999999996,
+        0.5999999999999996
+      ],
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": "unavailable"
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": 15.264337353125585,
+      "warmCold": "warm",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": false,
+      "backgroundKind": "gradient",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": true,
+      "blurNormPx": 24.0,
+      "blurToDiameter": 1.2,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "d20-twentyfour-px-motion",
+      "centerErrorNormPx": 0.9013878188659973,
+      "centerErrorXpx": 0.75,
+      "centerErrorYpx": -0.5,
+      "centerEstimateXY": [
+        288.25,
+        223.0
+      ],
+      "contrast": -0.24,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 20.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "ggd",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1344,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": 1.4999999999999982,
+      "responseGamma": 0.9,
+      "runtimeSeconds": 3.1460076570510864e-06,
+      "seed": 72218,
+      "seedGroup": "development",
+      "semiAxesErrorPx": [
+        1.5,
+        1.5
+      ],
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": "unavailable"
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "warm",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": false,
+      "backgroundKind": "texture",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": true,
+      "blurNormPx": 3.605551275463989,
+      "blurToDiameter": 0.3605551275463989,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "affine-sh2-occluded",
+      "centerErrorNormPx": 0.9013878188659973,
+      "centerErrorXpx": 0.75,
+      "centerErrorYpx": -0.5,
+      "centerEstimateXY": [
+        288.25,
+        223.0
+      ],
+      "contrast": 0.25,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 10.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "ggd",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1344,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": 0.7499999999999991,
+      "responseGamma": 1.0,
+      "runtimeSeconds": 4.999106749892235e-06,
+      "seed": 72249,
+      "seedGroup": "development",
+      "semiAxesErrorPx": [
+        0.22731949140636942,
+        1.2232126978740734
+      ],
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": "unavailable"
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "warm",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": true,
+      "backgroundKind": "edge",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": true,
+      "blurNormPx": 2.0,
+      "blurToDiameter": 0.25,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "near-zero-contrast",
+      "centerErrorNormPx": 0.9013878188659973,
+      "centerErrorXpx": 0.75,
+      "centerErrorYpx": -0.5,
+      "centerEstimateXY": [
+        288.25,
+        223.0
+      ],
+      "contrast": 0.006,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 8.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "heteroscedastic",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1344,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": 0.6000000000000001,
+      "responseGamma": 1.0,
+      "runtimeSeconds": 3.3171381801366806e-06,
+      "seed": 72280,
+      "seedGroup": "development",
+      "semiAxesErrorPx": [
+        0.5999999999999996,
+        0.5999999999999996
+      ],
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": "unavailable"
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "warm",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": false,
+      "backgroundKind": "gradient",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": true,
+      "blurNormPx": 4.0,
+      "blurToDiameter": 0.6666666666666666,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "noise-outliers-response",
+      "centerErrorNormPx": 0.9013878188659973,
+      "centerErrorXpx": 0.75,
+      "centerErrorYpx": -0.5,
+      "centerEstimateXY": [
+        288.25,
+        223.0
+      ],
+      "contrast": -0.26,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 6.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "heteroscedastic",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1344,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": 0.4499999999999993,
+      "responseGamma": 1.2,
+      "runtimeSeconds": 3.2370444387197495e-06,
+      "seed": 72311,
+      "seedGroup": "development",
+      "semiAxesErrorPx": [
+        0.44999999999999973,
+        0.44999999999999973
+      ],
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": "unavailable"
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "warm",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": false,
+      "backgroundKind": "gradient",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": true,
+      "blurNormPx": 5.0,
+      "blurToDiameter": 0.5,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "unavailable",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "missing-calibration",
+      "centerErrorNormPx": 0.9013878188659973,
+      "centerErrorXpx": 0.75,
+      "centerErrorYpx": -0.5,
+      "centerEstimateXY": [
+        288.25,
+        223.0
+      ],
+      "contrast": 0.3,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 10.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "ggd",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1344,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-profile-unavailable-v1",
+      "radiusErrorPx": 0.75,
+      "responseGamma": 1.0,
+      "runtimeSeconds": 4.810048267245293e-06,
+      "seed": 72342,
+      "seedGroup": "development",
+      "semiAxesErrorPx": [
+        0.75,
+        0.75
+      ],
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": "unavailable"
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "warm",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": true,
+      "backgroundKind": "edge",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": false,
+      "blurNormPx": 0.0,
+      "blurToDiameter": 0.0,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "hard-negative-edge",
+      "centerErrorNormPx": null,
+      "centerErrorXpx": null,
+      "centerErrorYpx": null,
+      "centerEstimateXY": [
+        288.25,
+        223.0
+      ],
+      "contrast": -0.25,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 8.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "ggd",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1344,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": null,
+      "responseGamma": 1.0,
+      "runtimeSeconds": 3.5569537431001663e-06,
+      "seed": 72373,
+      "seedGroup": "development",
+      "semiAxesErrorPx": null,
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": null
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "warm",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": false,
+      "backgroundKind": "texture",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": false,
+      "blurNormPx": 0.0,
+      "blurToDiameter": 0.0,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "hard-negative-texture",
+      "centerErrorNormPx": null,
+      "centerErrorXpx": null,
+      "centerErrorYpx": null,
+      "centerEstimateXY": [
+        288.25,
+        223.0
+      ],
+      "contrast": 0.3,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 15.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "heteroscedastic",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1288,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": null,
+      "responseGamma": 1.0,
+      "runtimeSeconds": 3.696884959936142e-06,
+      "seed": 72404,
+      "seedGroup": "development",
+      "semiAxesErrorPx": null,
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": null
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "warm",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": false,
+      "backgroundKind": "gradient",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": true,
+      "blurNormPx": 0.5,
+      "blurToDiameter": 0.08333333333333333,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "roi-border-support",
+      "centerErrorNormPx": 0.9013878188659973,
+      "centerErrorXpx": 0.75,
+      "centerErrorYpx": -0.5,
+      "centerEstimateXY": [
+        265.75,
+        223.0
+      ],
+      "contrast": 0.3,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 6.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "ggd",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1288,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": 0.4499999999999993,
+      "responseGamma": 1.0,
+      "runtimeSeconds": 3.1259842216968536e-06,
+      "seed": 72435,
+      "seedGroup": "development",
+      "semiAxesErrorPx": [
+        0.44999999999999973,
+        0.44999999999999973
+      ],
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": "unavailable"
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "warm",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": false,
+      "backgroundKind": "flat",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": true,
+      "blurNormPx": 0.0,
+      "blurToDiameter": 0.0,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "bright-clipping",
+      "centerErrorNormPx": 0.9013878188659973,
+      "centerErrorXpx": 0.75,
+      "centerErrorYpx": -0.5,
+      "centerEstimateXY": [
+        288.25,
+        223.0
+      ],
+      "contrast": 0.15,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 8.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "heteroscedastic",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1344,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": 0.6000000000000001,
+      "responseGamma": 0.94,
+      "runtimeSeconds": 3.7581194192171097e-06,
+      "seed": 72466,
+      "seedGroup": "development",
+      "semiAxesErrorPx": [
+        0.5999999999999996,
+        0.5999999999999996
+      ],
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": "unavailable"
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "warm",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": false,
+      "backgroundKind": "flat",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": true,
+      "blurNormPx": 0.0,
+      "blurToDiameter": 0.0,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "dark-clipping",
+      "centerErrorNormPx": 0.9013878188659973,
+      "centerErrorXpx": 0.75,
+      "centerErrorYpx": -0.5,
+      "centerEstimateXY": [
+        288.25,
+        223.0
+      ],
+      "contrast": -0.08,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 8.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "ggd",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1344,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": 0.6000000000000001,
+      "responseGamma": 1.0,
+      "runtimeSeconds": 2.72504985332489e-06,
+      "seed": 72497,
+      "seedGroup": "development",
+      "semiAxesErrorPx": [
+        0.5999999999999996,
+        0.5999999999999996
+      ],
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": "unavailable"
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "warm",
+      "weakDirections": null
+    },
+    {
+      "backend": "candidate-seed-baseline-not-fitted",
+      "backgroundEdge": true,
+      "backgroundKind": "edge",
+      "backgroundOnlyNll": null,
+      "ballDataNll": null,
+      "ballPresent": true,
+      "blurNormPx": 5.385164807134504,
+      "blurToDiameter": 0.5385164807134504,
+      "calibrationFallbackFlags": null,
+      "calibrationStatus": "mock",
+      "candidateBlurSeedUnsignedErrorPx": null,
+      "candidateBlurSeedXY": null,
+      "candidateErrorPx": 0.9013878188659973,
+      "caseId": "rolling-perspective-varying-psf",
+      "centerErrorNormPx": 0.9013878188659973,
+      "centerErrorXpx": 0.75,
+      "centerErrorYpx": -0.5,
+      "centerEstimateXY": [
+        288.25,
+        223.0
+      ],
+      "contrast": 0.3,
+      "covarianceConditionNumber": null,
+      "covarianceRank": null,
+      "coverageRmse": null,
+      "detectionScore": null,
+      "diameterPx": 10.0,
+      "evaluationCount": 0,
+      "fitSuccess": null,
+      "foregroundContributionRmseLinear": null,
+      "foregroundCoverageRmse": null,
+      "foregroundRadianceRmseLinear": null,
+      "likelihoodImprovement": null,
+      "mock": true,
+      "modelId": "candidate-baseline",
+      "nll": null,
+      "noiseFamily": "ggd",
+      "nullPValue": null,
+      "objectiveComponents": null,
+      "peakPythonAllocationBytes": 1344,
+      "photometricRmseCode": null,
+      "profileId": "synthetic-mock-profile-v1",
+      "radiusErrorPx": 0.75,
+      "responseGamma": 1.0,
+      "runtimeSeconds": 2.644956111907959e-06,
+      "seed": 72528,
+      "seedGroup": "development",
+      "semiAxesErrorPx": [
+        0.75,
+        0.75
+      ],
+      "truthStatus": "synthetic-mock",
+      "uncertainty": {
+        "ellipseCoverage": {
+          "50": null,
+          "90": null,
+          "95": null
+        },
+        "rankStatus": "unavailable"
+      },
+      "uncertaintyStatus": "unavailable",
+      "unsignedBlurErrorPx": null,
+      "warmCold": "warm",
+      "weakDirections": null
+    }
+  ],
+  "schemaVersion": "photometric-refinement-benchmark-v1",
+  "summary": {
+    "byModel": {
+      "candidate-baseline": {
+        "caseCount": 18,
+        "centerErrorNormPx": {
+          "count": 16,
+          "p50": 0.9013878188659973,
+          "p90": 0.9013878188659973,
+          "p95": 0.9013878188659973,
+          "signedBiasXpx": 0.75,
+          "signedBiasYpx": -0.5
+        },
+        "detectionRanking": {
+          "averagePrecision": null,
+          "calibratedProbability": false,
+          "rocAuc": null,
+          "status": "unavailable; require both positive and hard-negative scores"
+        },
+        "evaluationCount": {
+          "p50": 0.0,
+          "p95": 0.0
+        },
+        "fitFailureCount": 0,
+        "fitSuccessCount": 0,
+        "foregroundPredictionRmseLinear": {
+          "p50": null,
+          "p95": null
+        },
+        "groups": {
+          "background": {
+            "edge": {
+              "caseCount": 6,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.004045199602842331,
+              "unsignedBlurErrorP50Px": 15.264337353125585
+            },
+            "flat": {
+              "caseCount": 3,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.013217097148299217,
+              "unsignedBlurErrorP50Px": null
+            },
+            "gradient": {
+              "caseCount": 6,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.005245732609182596,
+              "unsignedBlurErrorP50Px": null
+            },
+            "texture": {
+              "caseCount": 3,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.004933006130158901,
+              "unsignedBlurErrorP50Px": null
+            }
+          },
+          "blurToDiameter": {
+            "0": {
+              "caseCount": 5,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.012166099622845648,
+              "unsignedBlurErrorP50Px": null
+            },
+            "0-0.1": {
+              "caseCount": 2,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.005277711898088455,
+              "unsignedBlurErrorP50Px": null
+            },
+            "0.1-0.5": {
+              "caseCount": 6,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.004833855200558901,
+              "unsignedBlurErrorP50Px": null
+            },
+            "0.5-1": {
+              "caseCount": 3,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.0046527478843927375,
+              "unsignedBlurErrorP50Px": null
+            },
+            ">=1": {
+              "caseCount": 2,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.0034120981581509113,
+              "unsignedBlurErrorP50Px": 15.264337353125585
+            }
+          },
+          "contrast": {
+            "high": {
+              "caseCount": 15,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.008054100908339015,
+              "unsignedBlurErrorP50Px": 15.264337353125585
+            },
+            "low": {
+              "caseCount": 2,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.0037064659409224987,
+              "unsignedBlurErrorP50Px": null
+            },
+            "near-zero": {
+              "caseCount": 1,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.0033171381801366806,
+              "unsignedBlurErrorP50Px": null
+            }
+          },
+          "diameter": {
+            "10px": {
+              "caseCount": 4,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.0049707479774951935,
+              "unsignedBlurErrorP50Px": null
+            },
+            "15px": {
+              "caseCount": 2,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.0037550576962530613,
+              "unsignedBlurErrorP50Px": null
+            },
+            "20px": {
+              "caseCount": 2,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.0034311204217374325,
+              "unsignedBlurErrorP50Px": null
+            },
+            "4px": {
+              "caseCount": 1,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.014268094673752785,
+              "unsignedBlurErrorP50Px": null
+            },
+            "6px": {
+              "caseCount": 3,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.005175569094717502,
+              "unsignedBlurErrorP50Px": null
+            },
+            "8px": {
+              "caseCount": 6,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.004193105269223452,
+              "unsignedBlurErrorP50Px": 15.264337353125585
+            }
+          },
+          "noiseResponseMismatch": {
+            "ggd/gamma-0.82": {
+              "caseCount": 1,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.004338100552558899,
+              "unsignedBlurErrorP50Px": null
+            },
+            "ggd/gamma-0.90": {
+              "caseCount": 1,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.0031460076570510864,
+              "unsignedBlurErrorP50Px": null
+            },
+            "ggd/gamma-1.00": {
+              "caseCount": 11,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.009829527698457241,
+              "unsignedBlurErrorP50Px": 15.264337353125585
+            },
+            "ggd/gamma-1.18": {
+              "caseCount": 1,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.004207948222756386,
+              "unsignedBlurErrorP50Px": null
+            },
+            "heteroscedastic/gamma-0.94": {
+              "caseCount": 1,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.0037581194192171097,
+              "unsignedBlurErrorP50Px": null
+            },
+            "heteroscedastic/gamma-1.00": {
+              "caseCount": 2,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.003677897620946169,
+              "unsignedBlurErrorP50Px": null
+            },
+            "heteroscedastic/gamma-1.20": {
+              "caseCount": 1,
+              "centerErrorP50Px": 0.9013878188659973,
+              "centerErrorP95Px": 0.9013878188659973,
+              "runtimeP95Ms": 0.0032370444387197495,
+              "unsignedBlurErrorP50Px": null
+            }
+          }
+        },
+        "h0Consistency": {
+          "alpha": 0.05,
+          "falsePositiveCountAtAlpha05": 0,
+          "falsePositiveRateAtAlpha05": null,
+          "hardNegativeCount": 0,
+          "status": "unavailable; refiner must report nullPValue for hard negatives"
+        },
+        "hardNegativeCount": 2,
+        "limitations": [
+          "Scores are synthetic and mock-labelled.",
+          "No calibrated detection probability is reported.",
+          "Python allocation tracing excludes NumPy/SciPy native allocations."
+        ],
+        "positiveCount": 16,
+        "pythonAllocationBytes": {
+          "p50": 1344.0,
+          "p95": 1589.9999999999993
+        },
+        "radiusErrorPx": {
+          "p50": 0.6000000000000001,
+          "p95": 1.4999999999999982
+        },
+        "rankDeficientCount": 0,
+        "referenceNll": {
+          "p50": null,
+          "p95": null
+        },
+        "runtimeByWarmColdMs": {
+          "cold-first-call": {
+            "p50": 0.014268094673752785,
+            "p95": 0.014268094673752785
+          },
+          "warm": {
+            "p50": 0.0035569537431001663,
+            "p95": 0.005077477544546127
+          }
+        },
+        "runtimeMs": {
+          "p50": 0.003626919351518154,
+          "p95": 0.0067225308157503475
+        },
+        "uncertaintyCoverage": {
+          "50": {
+            "count": 0,
+            "coveredCount": 0,
+            "empiricalCoverage": null
+          },
+          "90": {
+            "count": 0,
+            "coveredCount": 0,
+            "empiricalCoverage": null
+          },
+          "95": {
+            "count": 0,
+            "coveredCount": 0,
+            "empiricalCoverage": null
+          }
+        },
+        "unsignedBlurErrorPx": {
+          "p50": 15.264337353125585,
+          "p95": 15.264337353125585
+        }
+      }
+    },
+    "modelStatus": {
+      "candidate-baseline": {
+        "caseCount": 18,
+        "failedCaseCount": 0,
+        "mockCaseCount": 18,
+        "status": "mock-adapter-only"
+      }
+    },
+    "pareto": {
+      "excludedModels": {},
+      "minimizeAll": true,
+      "note": "Candidate-baseline and mock runs are excluded; the front is a set of trade-offs, not a single winner.",
+      "objectives": [
+        "centerErrorNormPx.p50",
+        "radiusErrorPx.p95",
+        "unsignedBlurErrorPx.p95",
+        "runtimeMs.p95"
+      ],
+      "paretoFrontModelIds": [],
+      "status": "no production model comparison yet"
+    }
+  }
+}
