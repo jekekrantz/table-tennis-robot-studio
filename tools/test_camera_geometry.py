@@ -1,7 +1,7 @@
 import unittest
 import subprocess,json
 import numpy as np
-from tools.camera_geometry import metadata_model,project,unproject,table_origin_pose,gravity_prior
+from tools.camera_geometry import metadata_model,project,unproject,table_origin_pose,gravity_prior,compare_mode_intrinsics
 
 class GeometryTest(unittest.TestCase):
     def model(self):
@@ -42,5 +42,18 @@ class GeometryTest(unittest.TestCase):
         r,t=table_origin_pose(rotation,translation)
         min_origin=np.array([[0,0,0],[2.74,.7625,0]])
         np.testing.assert_allclose(min_origin@r.T+t,(min_origin-[1.37,0,0])@rotation.T+translation)
+
+    def test_inferred_equivalent_sensor_window_recovers_known_mapping(self):
+        camera={"intrinsicCalibration":[2906.25,2906.25,2000.,1500.,0.],"distortion":None}
+        profile={"cropRegion":[0,0,4000,3000],"recordingSize":{"width":1280,"height":720},
+                 "configurationSignature":"synthetic-high-speed","focusDistanceDiopters":2.5}
+        scale=1280./3600.
+        fitted=np.asarray([[2906.25*scale,0.,(2000.-200.)*scale-.5],
+                           [0.,2906.25*scale,(1500.-500.)*scale-.5],[0.,0.,1.]])
+        comparison=compare_mode_intrinsics(camera,profile,fitted,"720p240")
+        window=comparison["impliedEquivalentSensorWindowPx"]
+        np.testing.assert_allclose([window["left"],window["top"],window["width"],window["height"]],
+                                   [200.,500.,3600.,2025.],atol=1e-8)
+        self.assertIn("not measured sensor crop",comparison["impliedWindowMeaning"])
 
 if __name__ == '__main__':unittest.main()

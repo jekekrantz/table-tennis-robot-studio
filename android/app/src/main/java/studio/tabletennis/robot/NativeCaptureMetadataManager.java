@@ -114,6 +114,8 @@ final class NativeCaptureMetadataManager implements SensorEventListener {
         put(camera, "videoStabilizationModes", ints(c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)));
         put(camera, "aeModes", ints(c.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES)));
         put(camera, "awbModes", ints(c.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)));
+        put(camera, "aeLockAvailable", c.get(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE));
+        put(camera, "awbLockAvailable", c.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE));
         put(camera, "afModes", ints(c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)));
         put(camera, "aeCompensationRange", range(c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)));
         Rational step = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP);

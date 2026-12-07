@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitor alignment review</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #10161c; color: #e8eef3; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 14px 20px 10px; border-bottom: 1px solid #34424c; }
+  h1 { margin: 0 0 10px; font-size: 19px; font-weight: 650; }
+  .controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 14px; }
+  label { display: grid; gap: 4px; font-size: 12px; color: #aebcc7; }
+  select, button { background: #1d2b35; color: #edf5f9; border: 1px solid #4d6676; border-radius: 6px; padding: 7px 9px; font: inherit; }
+  select { min-width: 115px; max-width: 260px; }
+  button { cursor: pointer; }
+  button:hover, select:hover { border-color: #79b4d2; }
+  #step { display: flex; gap: 5px; }
+  #iteration { width: min(330px, 60vw); }
+  .iteration-group { min-width: min(370px, 90vw); }
+  .iteration-row { display: flex; gap: 10px; align-items: center; }
+  #iterationLabel { color: #e8eef3; min-width: 82px; font-variant-numeric: tabular-nums; }
+  #kpis { padding: 10px 20px; display: flex; flex-wrap: wrap; gap: 9px 24px; color: #d3e2e9; font-size: 13px; font-variant-numeric: tabular-nums; }
+  #kpis strong { color: #fff; }
+  #summary { padding: 8px 20px; border-bottom: 1px solid #34424c; color: #aebcc7; font-size: 12px; font-variant-numeric: tabular-nums; }
+  #summary strong { color: #e8eef3; }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0 10px 10px; }
+  .panel { min-width: 0; display: flex; flex-direction: column; background: #19242c; border: 1px solid #34434c; border-radius: 8px; overflow: hidden; }
+  .panel-title { padding: 8px 11px; color: #b7c8d1; font-size: 13px; }
+  .panel img { width: 100%; height: 100%; min-height: 240px; object-fit: contain; image-rendering: auto; }
+  body.focus main { grid-template-columns: 1fr; }
+  body.focus #measuredPanel, body.focus #predictedPanel { display: none; }
+  body.exposure-pair #predictedPanel { display: flex; }
+  body.exposure-pair #measuredPanel, body.exposure-pair #predictedPanel { min-width: 0; }
+  body.exposure-pair #layerControl { display: none; }
+  #compareExposureWrap[hidden] { display: none; }
+  footer { padding: 0 20px 15px; }
+  .charts { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 8px; }
+  .slice-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 14px; margin: 12px 0 6px; }
+  #sliceStatus { align-self: center; color: #aebcc7; font-size: 12px; }
+  #plot { display: block; width: 100%; height: 112px; background: #17242c; border: 1px solid #34434c; border-radius: 8px; cursor: crosshair; }
+  #residualHistogram { display: block; width: 100%; height: 112px; background: #17242c; border: 1px solid #34434c; border-radius: 8px; }
+  #objectiveSlice { display: block; width: 100%; height: 180px; background: #17242c; border: 1px solid #34434c; border-radius: 8px; }
+  .hint { margin: 6px 0 0; font-size: 12px; color: #99adba; }
+  @media (max-width: 1050px) { main { grid-template-columns: 1fr; } .panel img { max-height: 38vh; } .charts { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Monitor alignment review</h1>
+  <div class="controls">
+    <label>Sort <select id="sort"><option value="natural">Capture order</option><option value="best">Best final image RMS</option><option value="worst">Worst final image RMS</option><option value="edge-best">Best screen-edge RMS (0–4 px)</option><option value="edge-worst">Worst screen-edge RMS (0–4 px)</option><option value="edge8-best">Best near-edge RMS (0–8 px)</option><option value="edge8-worst">Worst near-edge RMS (0–8 px)</option><option value="outline-best">Best outline alignment</option><option value="outline-worst">Worst outline alignment</option></select></label>
+    <label>Pose <select id="pose"></select></label>
+    <label>Exposure / ISO <select id="exposureIso"></select></label>
+    <label>Pattern <select id="pattern"></select></label>
+    <label>Pose fit <select id="poseFit"><option value="global">Global fit / marker pose</option><option value="local">Direct-refined pose</option></select></label>
+    <div id="step"><button id="previous" aria-label="Previous pattern">←</button><button id="next" aria-label="Next pattern">→</button></div>
+    <label>Layout <select id="layout"><option value="focus">Focus</option><option value="compare">Compare</option><option value="exposure-pair">Compare exposure / ISO</option></select></label>
+    <label id="compareExposureWrap" hidden>Capture B <select id="compareExposure"></select></label>
+    <label>View <select id="view"><option value="crop">Fit monitor to panel</option><option value="unwrapped">Head-on monitor</option><option value="native">Camera image</option></select></label>
+    <label id="layerControl">Layer <select id="layer"><option value="measured">Measured image</option><option value="predicted">Predicted image</option><option value="residual">Signed residual · full frame</option><option value="scored-residual">Signed residual · scored pixels</option><option value="excluded-residual">Signed residual · excluded pixels</option><option value="edge-residual">Screen-edge residual ±8 px</option><option value="loss">Absolute error</option><option value="flow">Shared residual flow</option><option value="mask">Scoring mask</option><option value="boundary">Boundary comparison</option></select></label>
+    <label class="iteration-group">Iteration <span class="iteration-row"><input id="iteration" type="range" min="0" max="0" value="0"><span id="iterationLabel">0</span></span></label>
+  </div>
+</header>
+<div id="kpis" aria-live="polite"></div>
+<div id="summary"></div>
+<main>
+  <div class="panel" id="measuredPanel"><div class="panel-title">Measured burst average</div><img id="measured" alt="Measured camera image"></div>
+  <div class="panel" id="predictedPanel"><div class="panel-title">Predicted camera image</div><img id="predicted" alt="Predicted camera image"></div>
+  <div class="panel"><div class="panel-title" id="thirdTitle">Signed residual · fixed scale ±25.5 codes</div><img id="third" alt="Signed residual image"></div>
+</main>
+<footer>
+  <div class="charts"><canvas id="plot"></canvas><canvas id="residualHistogram" aria-label="Scored residual histogram"></canvas></div>
+  <div class="slice-controls">
+    <label>Objective slice axes <select id="sliceAxes"><option value="fx-cx">Horizontal focal length · principal point X</option><option value="fy-cy">Vertical focal length · principal point Y</option><option value="cx-cy">Principal point X · principal point Y</option></select></label>
+    <button id="computeSlice">Compute slice</button>
+    <span id="sliceStatus">Choose a pose, pattern, and iteration, then compute a slice.</span>
+  </div>
+  <canvas id="objectiveSlice" aria-label="Fixed mask photometric objective slice"></canvas>
+  <p class="hint">Click the loss curve to jump to an iteration. The histogram shows scored-pixel residuals for the selected capture. Objective slices show quarter-resolution fixed-mask photometric RMS with all other fit parameters frozen. Left/right changes pattern. Shift + left/right changes pose. Up/down changes iteration.</p>
+</footer>
+<script>
+const controls = Object.fromEntries(['sort','pose','exposureIso','pattern','poseFit','layout','compareExposure','view','layer','iteration','sliceAxes'].map(id => [id, document.getElementById(id)]));
+let state, currentRecords = [], updateToken = 0, lastObjectiveSliceKey = null;
+const number = value => Number(value).toFixed(2);
+function objectiveSliceKey() {
+  return [controls.pose.value, controls.pattern.value, controls.iteration.value,
+          controls.poseFit.value, controls.sliceAxes.value].join('|');
+}
+function exposureIsoKey(record) {
+  return `${record.exposureTimeNs ?? 'unknown'}|${record.iso ?? 'unknown'}`;
+}
+function exposureIsoLabel(record) {
+  const exposure = record.exposureTimeNs == null
+    ? 'Exposure unknown' : `${(Number(record.exposureTimeNs) / 1e6).toFixed(2)} ms`;
+  const iso = record.iso == null ? 'ISO unknown' : `ISO ${record.iso}`;
+  return `${exposure} · ${iso}`;
+}
+
+function scoreValue(record) {
+  if (Object.hasOwn(record, 'sortValue')) return record.sortValue;
+  if (controls.sort.value.startsWith('edge8-')) return record.edge0To8RmsCode;
+  if (controls.sort.value.startsWith('edge-')) return record.edgeRmsCode;
+  if (controls.sort.value.startsWith('outline-')) return record.boundaryRmsPx;
+  return record.finalRmsCode;
+}
+function sorted(records) {
+  const direction = controls.sort.value.endsWith('best') || controls.sort.value === 'best' ? 1 :
+    controls.sort.value.endsWith('worst') || controls.sort.value === 'worst' ? -1 : 0;
+  return records.slice().sort((a,b) => {
+    if (!direction) return a.pose-b.pose || a.band-b.band || a.patternId.localeCompare(b.patternId);
+    const av = scoreValue(a), bv = scoreValue(b);
+    if (av == null && bv != null) return 1;
+    if (bv == null && av != null) return -1;
+    return (av == null ? 0 : direction * (av - bv)) ||
+      a.pose-b.pose || a.band-b.band || a.patternId.localeCompare(b.patternId);
+  });
+}
+function fill(select, options, selected) {
+  select.replaceChildren(...options.map(([value, label]) => {
+    const option = document.createElement('option'); option.value = value; option.textContent = label; return option;
+  }));
+  if ([...select.options].some(option => option.value === String(selected))) select.value = String(selected);
+}
+function refreshChoices() {
+  const oldPose = controls.pose.value || '1', oldPattern = controls.pattern.value;
+  const oldSettings = controls.exposureIso.value || 'all';
+  const settings = new Map(state.records.map(record => [exposureIsoKey(record), record]));
+  const settingOptions = [...settings.entries()].sort((a,b) => {
+    const av = a[1].exposureTimeNs == null ? Infinity : Number(a[1].exposureTimeNs);
+    const bv = b[1].exposureTimeNs == null ? Infinity : Number(b[1].exposureTimeNs);
+    return av-bv || Number(a[1].iso ?? Infinity)-Number(b[1].iso ?? Infinity);
+  }).map(([key,record]) => [key,exposureIsoLabel(record)]);
+  fill(controls.exposureIso, [['all','All exposure / ISO settings'], ...settingOptions], oldSettings);
+  controls.exposureIso.disabled = settings.size <= 1;
+  const selectedSettings = controls.exposureIso.value;
+  const eligible = state.records.filter(record => selectedSettings === 'all' ||
+    exposureIsoKey(record) === selectedSettings);
+  const poseScores = [...new Set(eligible.map(record => record.pose))].map(pose => {
+    const rows = eligible.filter(record => record.pose === pose);
+    const scores = rows.map(scoreValue).filter(value => value != null && Number.isFinite(value));
+    return {pose, sortValue: scores.length ? scores.reduce((sum,value) => sum + value, 0) / scores.length : null};
+  });
+  const poses = sorted(poseScores);
+  fill(controls.pose, poses.map(row => [row.pose, `Pose ${row.pose} · ${row.sortValue == null ? 'n/a' : number(row.sortValue)}`]), oldPose);
+  currentRecords = sorted(eligible.filter(record => record.pose === Number(controls.pose.value)));
+  fill(controls.pattern, currentRecords.map(row => [row.patternId,
+    `${row.targetPatternId ?? row.patternId} · ${exposureIsoLabel(row)} · ${scoreValue(row) == null ? 'n/a' : number(scoreValue(row))}`]), oldPattern);
+  refreshCompareChoices();
+}
+function refreshCompareChoices() {
+  const primary = state.records.find(record => record.pose === Number(controls.pose.value) &&
+    record.patternId === controls.pattern.value);
+  const oldCompare = controls.compareExposure.value;
+  const candidates = primary ? state.records.filter(record =>
+    record.pose === primary.pose &&
+    (record.targetPatternId ?? record.patternId) === (primary.targetPatternId ?? primary.patternId) &&
+    exposureIsoKey(record) !== exposureIsoKey(primary)) : [];
+  fill(controls.compareExposure, candidates.map(record => [record.patternId,
+    `${exposureIsoLabel(record)} · ${record.captureId ?? record.patternId}`]), oldCompare);
+  controls.compareExposure.disabled = candidates.length === 0;
+  document.getElementById('compareExposureWrap').hidden = controls.layout.value !== 'exposure-pair';
+}
+function imageUrl(layer, patternOverride=controls.pattern.value, extra={}) {
+  const args = new URLSearchParams({pose:controls.pose.value, pattern:patternOverride,
+    iteration:controls.iteration.value, layer, view:controls.view.value, poseFit:controls.poseFit.value});
+  for (const [key,value] of Object.entries(extra)) if (value != null) args.set(key, value);
+  return `/api/image?${args}`;
+}
+async function update() {
+  const token = ++updateToken;
+  const iteration = Number(controls.iteration.value);
+  const row = state.records.find(record => record.pose === Number(controls.pose.value) && record.patternId === controls.pattern.value);
+  const compareRow = state.records.find(record => record.pose === Number(controls.pose.value) &&
+    record.patternId === controls.compareExposure.value);
+  const pairMode = controls.layout.value === 'exposure-pair';
+  if (lastObjectiveSliceKey && lastObjectiveSliceKey !== objectiveSliceKey()) {
+    document.getElementById('sliceStatus').textContent = 'Selection changed · compute a fresh slice';
+  }
+  const point = state.iterations[iteration];
+  const directPoseFit = controls.poseFit.value === 'local';
+  controls.iteration.disabled = directPoseFit;
+  document.body.classList.toggle('focus', controls.layout.value === 'focus');
+  document.body.classList.toggle('exposure-pair', pairMode);
+  document.getElementById('compareExposureWrap').hidden = !pairMode;
+  document.getElementById('iterationLabel').textContent = directPoseFit
+    ? 'Final shared camera · per-pose direct fit'
+    : `${iteration + 1} / ${state.iterations.length} · ${point.stage}`;
+  const measurementTitle = (capture, name) => capture
+    ? `${name} · ${exposureIsoLabel(capture)}` : `${name} · no paired capture`;
+  document.querySelector('#measuredPanel .panel-title').textContent = pairMode
+    ? measurementTitle(row, 'Capture A · measured') : 'Measured burst average';
+  document.querySelector('#predictedPanel .panel-title').textContent = pairMode
+    ? measurementTitle(compareRow, 'Capture B · measured') : 'Predicted camera image';
+  document.getElementById('measured').alt = pairMode ? 'Capture A measurement' : 'Measured camera image';
+  document.getElementById('predicted').alt = pairMode ? 'Capture B measurement' : 'Predicted camera image';
+  if (pairMode) {
+    if (row) document.getElementById('measured').src = imageUrl('measured');
+    else document.getElementById('measured').removeAttribute('src');
+    if (compareRow) document.getElementById('predicted').src = imageUrl('measured', compareRow.patternId);
+    else document.getElementById('predicted').removeAttribute('src');
+    if (row && compareRow) {
+      document.getElementById('third').src = imageUrl('exposure-difference', row.patternId,
+        {comparePattern:compareRow.patternId});
+      document.getElementById('thirdTitle').textContent = 'Measured A − B · signed scale ±25.5 codes';
+    } else {
+      document.getElementById('third').removeAttribute('src');
+      document.getElementById('thirdTitle').textContent = 'No same-pose, same-target capture at another exposure / ISO';
+    }
+  } else {
+    document.getElementById('measured').src = imageUrl('measured');
+    document.getElementById('predicted').src = imageUrl('predicted');
+    document.getElementById('third').src = imageUrl(controls.layer.value);
+    document.getElementById('thirdTitle').textContent = ({measured:'Measured burst average',predicted:'Predicted camera image',residual:'Signed residual across the full frame · fixed scale ±25.5 codes', 'scored-residual':'Signed residual inside the fixed scoring mask · gray is excluded', 'excluded-residual':'Signed residual outside the fixed scoring mask · gray is scored', 'edge-residual':'Signed residual within ±8 px of the reference edge · green reference, magenta fitted outline',loss:'Absolute error · 25.5 codes at white',flow:'Shared residual flow · hue is direction, brightness is magnitude',mask:'Scoring mask',boundary:'Screen outline comparison · green reference where available, magenta fitted projection'})[controls.layer.value];
+  }
+  drawPlot();
+  const args = new URLSearchParams({pose:controls.pose.value, pattern:controls.pattern.value, iteration,
+    poseFit:controls.poseFit.value});
+  const metrics = await (await fetch(`/api/metrics?${args}`)).json();
+  if (token !== updateToken) return;
+  drawResidualHistogram(metrics.residualHistogram);
+  let flowKpis = '';
+  if (controls.layer.value === 'flow') {
+    const flow = await (await fetch(`/api/flow-metrics?${args}`)).json();
+    if (token !== updateToken) return;
+    const patternLabel = flow.patterns === 1 ? 'pattern' : 'patterns';
+    flowKpis = `<span>Shared backward flow from <strong>${flow.patterns} ${patternLabel}</strong></span>`+
+      `<span>Flow magnitude median / p95 <strong>${number(flow.medianMagnitudePx)} / ${number(flow.p95MagnitudePx)} px</strong></span>`+
+      `<span>Cross-pattern p95 disagreement <strong>${flow.p95PatternSpreadPx == null ? `not measurable · ${flow.patterns} training pattern` : `${number(flow.p95PatternSpreadPx)} px`}</strong></span>`+
+      `<span>${flow.flowHeldOutPattern ? 'Held-out pattern' : 'Flow-training pattern'} RMS after shared warp <strong>${number(flow.imageRmsBeforeCode)} → ${number(flow.imageRmsAfterCode)} codes</strong></span>`;
+  }
+  const split = row.heldOutPose ? 'Held-out pose' : row.heldOut ? 'Held-out texture' : 'Training';
+  const boundaryKpis = [
+    metrics.edgeRmsCode == null ? '' : `<span>${metrics.edgeReference} RMS by edge distance: <strong>0–4 px ${number(metrics.edgeRmsCode)}, 4–8 px ${number(metrics.edge4To8RmsCode)}, 0–8 px ${number(metrics.edge0To8RmsCode)}, >8 px interior ${number(metrics.core8PlusRmsCode)} codes</strong></span>`,
+    metrics.boundaryRmsPx == null ? '' : `<span>Visible screen outline RMS <strong>${number(metrics.boundaryRmsPx)} px</strong>`+
+      `${metrics.initialBoundaryRmsPx == null ? '' : ` · initial ${number(metrics.initialBoundaryRmsPx)} px`}`+
+      `${metrics.boundaryVisibleOutlineSamples == null ? '' : ` · ${metrics.boundaryVisibleOutlineSamples.toLocaleString()} visible samples`}</span>`,
+    metrics.outsideEdgeRmsCode == null ? '' : `<span>Outside-edge RMS <strong>${number(metrics.outsideEdgeRmsCode)} codes</strong></span>`,
+    metrics.silhouetteIou == null ? '' : `<span>Screen silhouette IoU <strong>${number(metrics.silhouetteIou * 100)}%</strong></span>`,
+    metrics.boundarySourceSignal ? `<span>Outline evidence <strong>${metrics.boundarySourceSignal}</strong>`+
+      `${metrics.boundarySeparationScore == null ? '' : ` · contrast score ${number(metrics.boundarySeparationScore)}`}`+
+      `${metrics.boundaryFitConfidence == null ? '' : ` · fit confidence ${number(metrics.boundaryFitConfidence * 100)}%`}</span>` : ''
+  ].join('');
+  const noiseKpi = metrics.conditionalGgdNllNatsPerFrameObservation == null ? '' :
+    `<span>Conditional GGD NLL <strong>${number(metrics.conditionalGgdNllNatsPerFrameObservation)} nats/frame-pixel</strong>`+
+    ` · ${metrics.conditionalGgdObservations.toLocaleString()} observations</span>`;
+  const localPhotometricKpi = metrics.localPhotometricGain == null ? '' :
+    `<span>Local residual affine <strong>gain ${number(metrics.localPhotometricGain)}, offset ${number(metrics.localPhotometricOffsetCode)} codes</strong>`+
+    ` · fitted on texture-01/02 patterns</span>`;
+  const sharedViewKpi = metrics.sharedViewResponseGain == null ? '' :
+    `<span>Shared view response <strong>gain ${number(metrics.sharedViewResponseGain)}, offset ${number(metrics.sharedViewResponseOffsetCode)} codes</strong>`+
+    ` · center cosine ${number(metrics.sharedViewCosine)}</span>`;
+  let pairKpis = '';
+  if (pairMode && row && compareRow) {
+    const compareArgs = new URLSearchParams({pose:controls.pose.value,pattern:compareRow.patternId,
+      iteration,poseFit:controls.poseFit.value});
+    const [compareMetricsResponse, differenceResponse] = await Promise.all([
+      fetch(`/api/metrics?${compareArgs}`),
+      fetch(`/api/exposure-difference-metrics?${new URLSearchParams({pose:controls.pose.value,
+        pattern:row.patternId,comparePattern:compareRow.patternId,iteration})}`)
+    ]);
+    if (token !== updateToken) return;
+    if (compareMetricsResponse.ok && differenceResponse.ok) {
+      const [compareMetrics,difference] = await Promise.all([
+        compareMetricsResponse.json(), differenceResponse.json()]);
+      pairKpis = `<span>Capture A model residual RMS / bias <strong>${number(metrics.rmsCode)} / ${number(metrics.biasCode)} codes</strong></span>`+
+        `<span>Capture B model residual RMS / bias <strong>${number(compareMetrics.rmsCode)} / ${number(compareMetrics.biasCode)} codes</strong></span>`+
+        `<span>Raw A − B difference RMS / bias <strong>${number(difference.rmsCode)} / ${number(difference.biasCode)} codes</strong></span>`+
+        `<span>A − B 95th absolute difference <strong>${number(difference.p95AbsCode)} codes</strong> · ${difference.scoredPixels.toLocaleString()} pixels</span>`;
+    } else {
+      pairKpis = '<span>Exposure comparison metrics are unavailable for this pair.</span>';
+    }
+  }
+  document.getElementById('kpis').innerHTML = pairMode ? pairKpis : (`<span>Projection <strong>${directPoseFit ? 'direct-refined pose + per-pose photometry' : 'global fit / marker pose'}</strong></span>`+
+    `<span>${split} image RMS <strong>${number(metrics.rmsCode)} codes</strong></span>`+
+    `<span>Signed bias <strong>${number(metrics.biasCode)} codes</strong></span>`+
+    `<span>95th absolute error <strong>${number(metrics.p95AbsCode)} codes</strong></span>`+
+    `<span>Scored pixels <strong>${metrics.scoredPixels.toLocaleString()}</strong></span>`+
+    (metrics.excludedRmsCode == null ? '' : `<span>Excluded-from-fit RMS <strong>${number(metrics.excludedRmsCode)} codes</strong>`+
+      ` · ${metrics.excludedPixels.toLocaleString()} pixels outside the scoring mask</span>`)+
+    boundaryKpis+
+    noiseKpi+
+    sharedViewKpi+
+    localPhotometricKpi+
+    `<span>${row.heldOutPose ? 'Entire pose held out' : row.heldOut ? 'Held-out pattern' : 'Training pattern'}</span>`+
+    `<span>${point.stage} training RMS <strong>${number(point.rmsCode)} codes</strong></span>`+
+    (state.fitSummary.intrinsicsPrior?.weightCode ? `<span>Regularized objective <strong>${number(point.objectiveRmsCode)} codes</strong></span>` : '')+
+    flowKpis);
+}
+function drawPlot() {
+  const canvas = document.getElementById('plot'), ctx = canvas.getContext('2d');
+  const width = canvas.clientWidth, height = canvas.clientHeight, scale = devicePixelRatio || 1;
+  canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
+  ctx.setTransform(scale,0,0,scale,0,0); ctx.clearRect(0,0,width,height);
+  const regularized=Boolean(state.fitSummary.intrinsicsPrior?.weightCode);
+  const values = state.iterations.map(item => regularized ? (item.objectiveRmsCode ?? item.rmsCode) : item.rmsCode);
+  const maximum = Math.max(...values), minimum = Math.min(...values);
+  const x = index => 40 + (width-55) * index / Math.max(1,values.length-1);
+  const y = value => height-20-(height-38)*(value-minimum)/Math.max(1e-6,maximum-minimum);
+  ctx.strokeStyle='#5e879b'; ctx.beginPath(); ctx.moveTo(40,12); ctx.lineTo(40,height-20); ctx.lineTo(width-15,height-20); ctx.stroke();
+  ctx.strokeStyle='#5dc0e2'; ctx.lineWidth=2; ctx.beginPath();
+  values.forEach((v,i)=>i && state.iterations[i].stage===state.iterations[i-1].stage?ctx.lineTo(x(i),y(v)):ctx.moveTo(x(i),y(v)));
+  ctx.stroke();
+  for (let i=1;i<values.length;i++) if (state.iterations[i].stage!==state.iterations[i-1].stage) {
+    ctx.strokeStyle='#697681'; ctx.setLineDash([4,4]); ctx.beginPath(); ctx.moveTo(x(i),10); ctx.lineTo(x(i),height-20); ctx.stroke(); ctx.setLineDash([]);
+  }
+  const selected=Number(controls.iteration.value); ctx.fillStyle='#ffcb6b'; ctx.beginPath(); ctx.arc(x(selected),y(values[selected]),5,0,2*Math.PI); ctx.fill();
+  ctx.fillStyle='#b9cbd4'; ctx.font='12px system-ui'; ctx.fillText(`${state.iterations[selected].stage} ${regularized ? 'regularized objective' : 'training RMS'} ${number(values[selected])} codes`,52,22);
+}
+function drawResidualHistogram(histogram) {
+  const canvas = document.getElementById('residualHistogram'), ctx = canvas.getContext('2d');
+  const width = canvas.clientWidth, height = canvas.clientHeight, scale = devicePixelRatio || 1;
+  canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
+  ctx.setTransform(scale,0,0,scale,0,0); ctx.clearRect(0,0,width,height);
+  if (!histogram?.counts?.length) return;
+  const left=34, right=10, top=22, bottom=20, plotWidth=width-left-right, plotHeight=height-top-bottom;
+  const maximum=Math.max(1,...histogram.counts);
+  const zeroX=left+plotWidth/2, binWidth=plotWidth/histogram.counts.length;
+  ctx.strokeStyle='#5e879b'; ctx.beginPath(); ctx.moveTo(left,top); ctx.lineTo(left,height-bottom); ctx.lineTo(width-right,height-bottom); ctx.stroke();
+  ctx.fillStyle='#56a9ca';
+  histogram.counts.forEach((count,index)=>{
+    const barHeight=plotHeight*count/maximum;
+    ctx.fillRect(left+index*binWidth,height-bottom-barHeight,Math.max(1,binWidth-1),barHeight);
+  });
+  ctx.strokeStyle='#f0bd68'; ctx.beginPath(); ctx.moveTo(zeroX,top); ctx.lineTo(zeroX,height-bottom); ctx.stroke();
+  ctx.fillStyle='#b9cbd4'; ctx.font='11px system-ui';
+  ctx.fillText(`Scored residual distribution · ${histogram.samples.toLocaleString()} px · <−128: ${histogram.underflow} · >128: ${histogram.overflow}`,left,15);
+  ctx.fillText('−128',left,height-5); ctx.fillText('0',zeroX-4,height-5); ctx.fillText('+128',width-right-30,height-5);
+}
+function drawObjectiveSlice(slice) {
+  const canvas=document.getElementById('objectiveSlice'),ctx=canvas.getContext('2d');
+  const width=canvas.clientWidth,height=canvas.clientHeight,scale=devicePixelRatio||1;
+  canvas.width=Math.round(width*scale);canvas.height=Math.round(height*scale);
+  ctx.setTransform(scale,0,0,scale,0,0);ctx.clearRect(0,0,width,height);
+  const values=slice.rmsCode,flat=values.flat(),minimum=Math.min(...flat),maximum=Math.max(...flat);
+  const rows=values.length,columns=values[0].length;
+  const left=54,right=16,top=27,bottom=34,plotWidth=width-left-right,plotHeight=height-top-bottom;
+  const cellWidth=plotWidth/columns,cellHeight=plotHeight/rows;
+  for(let yi=0;yi<rows;yi++) for(let xi=0;xi<columns;xi++) {
+    const t=(values[yi][xi]-minimum)/Math.max(1e-8,maximum-minimum);
+    const red=Math.round(255*t),green=Math.round(190*(1-Math.abs(2*t-1))),blue=Math.round(255*(1-t));
+    ctx.fillStyle=`rgb(${red},${green},${blue})`;
+    ctx.fillRect(left+xi*cellWidth,top+(rows-1-yi)*cellHeight,Math.ceil(cellWidth),Math.ceil(cellHeight));
+  }
+  ctx.strokeStyle='#dce7eb';ctx.lineWidth=1;ctx.strokeRect(left,top,plotWidth,plotHeight);
+  const xName=slice.axes[0],yName=slice.axes[1],xValues=slice.xValues,yValues=slice.yValues;
+  const minAt=slice.minimumAt;
+  const px=left+(minAt[xName]-xValues[0])/(xValues.at(-1)-xValues[0])*plotWidth;
+  const py=top+plotHeight-(minAt[yName]-yValues[0])/(yValues.at(-1)-yValues[0])*plotHeight;
+  ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.beginPath();ctx.arc(px,py,5,0,2*Math.PI);ctx.stroke();
+  ctx.fillStyle='#e8eef3';ctx.font='12px system-ui';
+  ctx.fillText(`P${slice.pose} · ${slice.patternId} · iteration ${slice.iteration} · min ${number(slice.minimumRmsCode)} codes; center ${number(slice.centerRmsCode)}`,left,17);
+  ctx.fillStyle='#b9cbd4';ctx.font='11px system-ui';
+  ctx.fillText(`${xName} ${number(xValues[0])}`,left,height-8);
+  ctx.fillText(`${number(xValues.at(-1))} px`,left+plotWidth-54,height-8);
+  ctx.fillText(`${yName} ${number(yValues.at(-1))}`,4,top+9);
+  ctx.fillText(`${number(yValues[0])} px`,4,top+plotHeight);
+}
+async function computeObjectiveSlice() {
+  const button=document.getElementById('computeSlice'),status=document.getElementById('sliceStatus');
+  button.disabled=true;status.textContent='Computing fixed-mask slice…';
+  const args=new URLSearchParams({pose:controls.pose.value,pattern:controls.pattern.value,
+    iteration:controls.iteration.value,poseFit:controls.poseFit.value,
+    axes:controls.sliceAxes.value,gridSize:'11'});
+  try {
+    const response=await fetch(`/api/objective-slice?${args}`);
+    if(!response.ok) throw new Error(await response.text());
+    const slice=await response.json();drawObjectiveSlice(slice);
+    lastObjectiveSliceKey=objectiveSliceKey();
+    status.textContent=`${slice.scoredPixels.toLocaleString()} quarter-resolution scored pixels · ${number(slice.runtimeSeconds)} s · other parameters frozen`;
+  } catch(error) {
+    status.textContent=`Slice failed: ${error.message}`;
+  } finally { button.disabled=false; }
+}
+function step(select, amount) {
+  const index = select.selectedIndex + amount;
+  select.selectedIndex = (index + select.options.length) % select.options.length;
+  if (select === controls.pose) refreshChoices();
+  update();
+}
+document.getElementById('previous').onclick=()=>step(controls.pattern,-1);
+document.getElementById('next').onclick=()=>step(controls.pattern,1);
+controls.sort.onchange=()=>{refreshChoices();update()};
+controls.pose.onchange=()=>{refreshChoices();update()};
+controls.exposureIso.onchange=()=>{refreshChoices();update()};
+controls.pattern.onchange=()=>{refreshCompareChoices();update()};
+controls.layout.onchange=()=>{refreshCompareChoices();update()};
+controls.compareExposure.onchange=update;
+document.getElementById('computeSlice').onclick=computeObjectiveSlice;
+controls.poseFit.onchange=()=>{if (controls.poseFit.value === 'local') controls.iteration.value=String(state.iterations.length-1); update()};
+for (const name of ['view','layer','iteration']) controls[name].oninput=update;
+document.getElementById('plot').onclick=event=>{
+  const box=event.target.getBoundingClientRect();
+  const position=(event.clientX-box.left-40)/(box.width-55);
+  controls.iteration.value=String(Math.round(Math.max(0,Math.min(1,position))*(state.iterations.length-1)));
+  update();
+};
+window.addEventListener('keydown',event=>{
+  if (event.target.matches('input,select,textarea')) return;
+  if (event.key==='ArrowLeft'||event.key==='ArrowRight') {event.preventDefault();step(event.shiftKey?controls.pose:controls.pattern,event.key==='ArrowRight'?1:-1)}
+  if (event.key==='ArrowUp'||event.key==='ArrowDown') {event.preventDefault();controls.iteration.value=String(Math.max(0,Math.min(state.iterations.length-1,Number(controls.iteration.value)+(event.key==='ArrowUp'?1:-1))));update()}
+});
+fetch('/api/state').then(response=>response.json()).then(data=>{
+  state=data; controls.iteration.max=String(state.iterations.length-1);
+  const fit=state.fitSummary;
+  if (!fit.heldOutPoseLocalRefinements?.length) controls.poseFit.disabled=true;
+  const firstHeldOut=fit.pipelineInitialHeldOutRmsCode ?? fit.initialHeldOutRmsCode;
+  const exposureHoldout=fit.heldOutExposureIso?.captureCount
+    ? ` · Held-out ${exposureIsoLabel(fit.heldOutExposureIso)} RMS <strong>${number(fit.heldOutExposureIso.initialRmsCode)} → ${number(fit.heldOutExposureIso.finalRmsCode)} codes</strong> (bias ${number(fit.heldOutExposureIso.finalBiasCode)})`
+    : '';
+  const firstOverlay=fit.pipelineInitialOverlayGridError ?? fit.initialOverlayGridError;
+  const geometryReference=fit.geometryReferenceLabel || 'synthetic truth';
+  const referencePoseRms=fit.finalHeldOutPoseReferencePoseRmsCode ?? fit.finalHeldOutPoseTruthPoseRmsCode;
+  const overlay=firstOverlay && fit.finalOverlayGridError
+    ? ` · ${geometryReference} grid displacement <strong>${number(firstOverlay.pooledRmsPx)} → ${number(fit.finalOverlayGridError.pooledRmsPx)} px</strong>` : '';
+  const wholePose=fit.heldOutPoses?.length
+    ? ` · Whole-pose image RMS (marker pose) <strong>${number(fit.pipelineInitialHeldOutPoseRmsCode ?? fit.initialHeldOutPoseRmsCode)} → ${number(fit.finalHeldOutPoseRmsCode)} codes</strong>`+
+      ` · Same pose with ${geometryReference} extrinsics <strong>${number(referencePoseRms)} codes</strong>`+
+      ` · Final grid displacement: fitted poses <strong>${number(fit.finalTrainingOverlayGridError.pooledRmsPx)} px</strong>, held-out pose <strong>${number(fit.finalHeldOutPoseOverlayGridError.pooledRmsPx)} px</strong>` : '';
+  const local=fit.heldOutPoseLocalRefinements?.length
+    ? `<br>Held-out pose refinement (smooth patterns fit, other patterns held out): `+
+      fit.heldOutPoseLocalRefinements.map(item=>`P${item.pose} ${number(item.metrics.allUnseen.beforeRmsCode)}→${number(item.metrics.allUnseen.afterRmsCode)}→${number(item.metrics.allUnseen.afterPhotometricRmsCode)} codes (marker→pose→+photo); grid ${number(item.overlayBeforeRmsPx)}→${number(item.overlayAfterRmsPx)} px`).join(' · ')
+    : '';
+  const tradeoff=fit.fitPoses && fit.finalIntrinsicsOnlyOverlayGridError && fit.finalPoseOnlyOverlayGridError
+    ? ` · Separated reference-grid errors: intrinsics <strong>${number(fit.finalIntrinsicsOnlyOverlayGridError.pooledRmsPx)} px</strong>, pose <strong>${number(fit.finalPoseOnlyOverlayGridError.pooledRmsPx)} px</strong>` : '';
+  const duration=fit.pipelineElapsedSeconds ?? fit.elapsedSeconds;
+  const prior=fit.intrinsicsPrior?.weightCode ? ` · Marker-intrinsics prior <strong>${number(fit.intrinsicsPrior.weightCode)} code RMS / sigma</strong>` : '';
+  const boundaryFit=fit.screenBoundaryWeightCodePerPx
+    ? ` · Training outline distance RMS <strong>${number(fit.initialScreenBoundaryRmsPx)} → ${number(fit.finalScreenBoundaryRmsPx)} px</strong> (weight ${number(fit.screenBoundaryWeightCodePerPx)} code/px)` : '';
+  const photometricEntries=Object.entries(fit.photometricModelsAppliedByProfile || {});
+  const photometric=photometricEntries.length
+    ? ` · Flat-field model <strong>${photometricEntries.map(([profile,status])=>`${status} (${profile.split('|')[0]})`).join(', ')}</strong>` : '';
+  const viewResponse=fit.viewResponseModel
+    ? ` · Shared view response <strong>${fit.viewResponseModel.name}</strong> (gain/black offset conditioned on center incidence cosine)` : '';
+  const likelihood=fit.lossModel === 'ggd'
+    ? ` · Conditional GGD NLL, warm start → final / held-out <strong>${number(fit.ggdWarmStartNllNatsPerFrameObservation)} → ${number(fit.finalTrainingNllNatsPerFrameObservation)} / ${number(fit.finalHeldOutNllNatsPerFrameObservation)} nats/frame-pixel</strong>`+
+      ` · Least-squares warm start <strong>${number(fit.ggdWarmStartRmsCode)} codes</strong>` : '';
+  const markerBaseline=fit.markerGeometryBaseline
+    ? ` · Marker reprojection RMS pooled / worst pose <strong>${number(fit.markerGeometryBaseline.pooledReprojectionRmsPx)} / ${number(fit.markerGeometryBaseline.worstPoseReprojectionRmsPx)} px</strong>`
+    : ' · Marker RMS is a separate geometry diagnostic.';
+  const datasetLabel=fit.poseReferenceType === 'synthetic-truth' ? 'Synthetic' : 'Direct-capture dataset';
+  const stages=fit.stages?.length ? `<br>Stages: ${fit.stages.map(stage=>`${stage.name} ${number(stage.finalRmsCode)} train / ${number(stage.finalHeldOutSmoothRmsCode)} smooth / ${number(stage.finalHeldOutSharpRmsCode)} sharp`).join(' · ')}` : '';
+  const sweep=fit.boundaryWeightSweep?.summary ? `<br>Outline weight sweep (code/px): `+
+    Object.entries(fit.boundaryWeightSweep.summary).map(([weight,result])=>
+      `${weight}: unseen ${number(result.meanUnseenRmsCode)} codes · edge ${number(result.meanBoundaryRmsPx)} px · grid ${number(result.meanTruthGridRmsPx)} px`).join(' · ') : '';
+  document.getElementById('summary').innerHTML = `${datasetLabel}${fit.strategy ? ` · ${fit.strategy}` : ''} · `+
+    `Held-out texture image RMS <strong>${number(firstHeldOut)} → ${number(fit.finalHeldOutRmsCode)} codes</strong>`+
+    exposureHoldout+overlay+wholePose+tradeoff+prior+boundaryFit+photometric+viewResponse+likelihood+` · Runtime <strong>${number(duration)} s</strong>`+markerBaseline+stages+local+sweep;
+  controls.iteration.value=String(state.iterations.length-1); refreshChoices(); update();
+});
+</script>
+</body>
+</html>

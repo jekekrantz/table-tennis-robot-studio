@@ -3,6 +3,7 @@ package studio.tabletennis.robot;
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.content.res.ColorStateList;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.SpannableString;
@@ -13,12 +14,15 @@ import android.graphics.Typeface;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.PixelCopy;
+import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.ByteArrayOutputStream;
@@ -35,6 +39,11 @@ public final class MonitorCalibrationActivity extends Activity {
     private FrameLayout appLayout;
     private ScrollView guide;
     private LinearLayout guidePanel;
+    private LinearLayout captureHud;
+    private TextView captureHeading;
+    private TextView captureInstructions;
+    private ProgressBar captureProgress;
+    private boolean unguided;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -72,6 +81,26 @@ public final class MonitorCalibrationActivity extends Activity {
         keys.setText("Computer keyboard\nEnter  Use this view\n→  Skip this view\nSpace  Pause / resume\nEsc  Finish and save");
         guidePanel.addView(keys, new LinearLayout.LayoutParams(-1, -2));
         appLayout.addView(guidePanel, new FrameLayout.LayoutParams(1, -1, Gravity.END));
+        captureHud = new LinearLayout(this);
+        captureHud.setOrientation(LinearLayout.VERTICAL);
+        captureHud.setPadding(margin, margin / 2, margin, margin / 2);
+        captureHud.setBackgroundColor(0xe6152433);
+        captureHeading = text(21, Color.WHITE);
+        captureInstructions = text(14, Color.rgb(206, 224, 241));
+        captureProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        captureProgress.setMax(1000);
+        ColorStateList accent = ColorStateList.valueOf(Color.rgb(103, 221, 255));
+        captureProgress.setProgressTintList(accent);
+        captureProgress.setIndeterminateTintList(accent);
+        captureProgress.setVisibility(View.GONE);
+        captureHud.addView(captureHeading);
+        captureHud.addView(captureInstructions);
+        captureHud.addView(captureProgress, new LinearLayout.LayoutParams(-1, margin));
+        FrameLayout.LayoutParams hudLayout = new FrameLayout.LayoutParams(
+                margin * 24, -2, Gravity.BOTTOM | Gravity.START);
+        hudLayout.setMargins(margin, 0, margin, margin);
+        captureHud.setVisibility(View.GONE);
+        appLayout.addView(captureHud, hudLayout);
         heading.setText("Monitor Camera Calibration");
         instructions.setText("Start the calibration guide on your computer.");
         appLayout.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -92,6 +121,9 @@ public final class MonitorCalibrationActivity extends Activity {
         appLayout.requestApplyInsets();
         camera = new NativeCameraManager(this, preview, web);
         metadata = new NativeCaptureMetadataManager(this);
+        web.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (preview.getVisibility() == View.VISIBLE) setPreviewViewport();
+        });
         web.addJavascriptInterface(new Bridge(), "MonitorCamera");
         web.loadDataWithBaseURL(null, """
                 <body style="background:#0f1823"><script>
@@ -133,6 +165,35 @@ public final class MonitorCalibrationActivity extends Activity {
         return view;
     }
 
+    private void setPreviewViewport() {
+        camera.setViewport(0, 0, unguided ? 1 : .62, 1);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void setUnguidedLayout(boolean enabled) {
+        unguided = enabled;
+        guidePanel.setVisibility(enabled ? View.GONE : View.VISIBLE);
+        captureHud.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController bars = getWindow().getInsetsController();
+            if (bars != null) {
+                bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                if (enabled) bars.hide(WindowInsets.Type.systemBars());
+                else bars.show(WindowInsets.Type.systemBars());
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(enabled
+                    ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    : 0);
+        }
+        if (enabled) {
+            captureHeading.setText("Opening camera…");
+            captureInstructions.setText("");
+            captureProgress.setVisibility(View.GONE);
+        }
+    }
+
     private static CharSequence formatInstructions(String body) {
         SpannableString styled = new SpannableString(body);
         int start = 0;
@@ -159,6 +220,27 @@ public final class MonitorCalibrationActivity extends Activity {
         @JavascriptInterface public String frames() { return camera.drainFrameMetadata(); }
         @JavascriptInterface public String configure(String config) { return camera.configureSweep(config); }
         @JavascriptInterface public boolean delete(String name) { return camera.deleteStoredMedia(name); }
+        @JavascriptInterface public String sha256(String name) { return camera.sha256StoredMedia(name); }
+        @JavascriptInterface public void setUnguided(boolean enabled) {
+            runOnUiThread(() -> setUnguidedLayout(enabled));
+        }
+        @JavascriptInterface public String startMotion(String id) { return metadata.startMotionCapture(id); }
+        @JavascriptInterface public String drainMotion() { return metadata.drainMotionSamples(); }
+        @JavascriptInterface public String stopMotion() { return metadata.stopMotionCapture(); }
+
+        @JavascriptInterface public void captureStatus(String title, String body, double progress) {
+            runOnUiThread(() -> {
+                captureHeading.setText(title);
+                captureInstructions.setText(body);
+                boolean showProgress = progress >= -1;
+                captureProgress.setVisibility(showProgress ? View.VISIBLE : View.GONE);
+                if (showProgress) {
+                    captureProgress.setIndeterminate(progress < 0);
+                    if (progress >= 0) captureProgress.setProgress((int) Math.round(progress * 1000), true);
+                }
+            });
+        }
+
         @JavascriptInterface public void status(String title, String body) {
             runOnUiThread(() -> {
                 if (!title.contentEquals(heading.getText())) heading.setText(title);
@@ -172,8 +254,10 @@ public final class MonitorCalibrationActivity extends Activity {
         @JavascriptInterface public void overlay(String image) { camera.setOverlay(image); }
 
         @JavascriptInterface public void open(String id, String cameraId) {
-            camera.setViewport(0, 0, .62, 1);
-            camera.start(id, cameraId, false);
+            runOnUiThread(() -> {
+                setPreviewViewport();
+                camera.start(id, cameraId, false);
+            });
         }
         @JavascriptInterface public void close(String id) { camera.stop(id); }
         @JavascriptInterface public void lock(String id, boolean enabled) { camera.setCalibrationProfile(id, enabled); }
@@ -181,6 +265,9 @@ public final class MonitorCalibrationActivity extends Activity {
             camera.captureCalibrationStill(id, name, options);
         }
         @JavascriptInterface public void record(String id, String name) { camera.startRecording(id, name); }
+        @JavascriptInterface public void exposure(String id, int exposureUs, int iso) {
+            camera.updateMonitorExposure(id, exposureUs, iso);
+        }
         @JavascriptInterface public void stop(String id) { camera.stopRecording(id); }
 
         @JavascriptInterface public void frame(String id) {

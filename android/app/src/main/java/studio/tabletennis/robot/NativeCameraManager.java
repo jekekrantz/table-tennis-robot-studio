@@ -40,6 +40,12 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.io.DataOutputStream;
+import java.security.MessageDigest;
+import java.util.zip.Deflater;
+import java.util.zip.DeflaterOutputStream;
 import java.io.BufferedWriter;
 import java.io.BufferedReader;
 import java.io.FileReader;
@@ -81,6 +87,11 @@ final class NativeCameraManager {
     private Size analysisSize;
     private ImageReader stillReader;
     private ImageReader analysisReader;
+    private File losslessYuvFile;
+    private DataOutputStream losslessYuvOutput;
+    private long losslessYuvFrames;
+    private boolean losslessYuvRequested;
+    private String losslessYuvError = "";
     private final List<JSONArray> analysisFrameDiagnostics = new ArrayList<>();
     private long droppedAnalysisFrames;
     private NativePcmRecorder pcmRecorder;
@@ -96,6 +107,7 @@ final class NativeCameraManager {
     private String pendingPermissionRequestId = "";
     private String pendingPreviewRequestId = "";
     private String pendingProfileRequestId = "";
+    private String pendingMonitorExposureRequestId = "";
     private String pendingStillRequestId = "";
     private String pendingStillCaptureId = "";
     private JSONObject pendingStillOptions;
@@ -113,6 +125,7 @@ final class NativeCameraManager {
     private boolean sweepProfileActive;
     private boolean sweepHighSpeed;
     private boolean sweepManual;
+    private boolean sweepLockWhiteBalance = true;
     private int sweepWidth = 3840;
     private int sweepHeight = 2160;
     private int sweepFrameRate = 30;
@@ -122,6 +135,7 @@ final class NativeCameraManager {
     private String activeRecordingRequestTag="";
     private int metadataSamplingStride=1;
     private boolean sweepAllFrameResults;
+    private boolean sweepLosslessYuv;
     private int recordingSequenceId = -1;
     private String drainingRecordingRequestId = "";
     private String pendingAudioRequestId = "";
@@ -340,6 +354,43 @@ final class NativeCameraManager {
         postCamera(() -> startRecordingNow(requestId, captureId));
     }
 
+    void updateMonitorExposure(String requestId, int exposureUs, int iso) {
+        postCamera(() -> {
+            if (!recording || !highSpeedRecordingActive || !sweepManual || recorder == null
+                    || !(session instanceof CameraConstrainedHighSpeedCaptureSession highSpeedSession)
+                    || !pendingMonitorExposureRequestId.isEmpty()) {
+                emit(error(requestId, "No active manual high-speed recording is ready for an exposure change."));
+                return;
+            }
+            Long previousExposure = sweepExposureTimeNs;
+            Integer previousIso = sweepIso;
+            try {
+                sweepExposureTimeNs = Math.max(1L, exposureUs) * 1_000L;
+                sweepIso = Math.max(1, iso);
+                String tag = "monitor-exposure-" + requestId;
+                CaptureRequest.Builder request = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
+                request.addTarget(previewSurface);
+                request.addTarget(recorder.getSurface());
+                request.setTag(tag);
+                configureHighSpeedRecording(request);
+                recordingSequenceId = highSpeedSession.setRepeatingBurst(
+                        highSpeedSession.createHighSpeedRequestList(request.build()), captureCallback, cameraHandler);
+                activeRecordingRequestTag = tag;
+                pendingMonitorExposureRequestId = requestId;
+                cameraHandler.postDelayed(() -> {
+                    if (requestId.equals(pendingMonitorExposureRequestId)) {
+                        pendingMonitorExposureRequestId = "";
+                        emit(error(requestId, "Camera2 did not confirm the requested exposure and ISO in time."));
+                    }
+                }, 450);
+            } catch (Exception failure) {
+                sweepExposureTimeNs = previousExposure;
+                sweepIso = previousIso;
+                emit(error(requestId, failure.getMessage()));
+            }
+        });
+    }
+
     private void startRecordingNow(String requestId, String captureId) {
         if (camera == null || recording) { emit(error(requestId, recording ? "Recording is already active." : "Native camera is not ready.")); return; }
         try {
@@ -353,6 +404,20 @@ final class NativeCameraManager {
                 updatePreviewLayout();
             });
             recordingFile = drillStorage.outputFile(safeName(captureId) + ".mp4");
+            losslessYuvRequested = sweepProfileActive && !highSpeedRecordingActive && sweepLosslessYuv;
+            losslessYuvFrames = 0;
+            losslessYuvError = "";
+            if (losslessYuvRequested && analysisReader != null) {
+                losslessYuvFile = drillStorage.outputFile(safeName(captureId) + "-yuv420.zlib");
+                losslessYuvOutput = new DataOutputStream(new DeflaterOutputStream(
+                        new FileOutputStream(losslessYuvFile), new Deflater(Deflater.BEST_SPEED), 1 << 16));
+                losslessYuvOutput.writeInt(0x59555631); // YUV1
+                losslessYuvOutput.writeInt(analysisReader.getWidth());
+                losslessYuvOutput.writeInt(analysisReader.getHeight());
+            } else {
+                losslessYuvFile = null;
+                losslessYuvOutput = null;
+            }
             recorder = new MediaRecorder();
             recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
@@ -412,6 +477,9 @@ final class NativeCameraManager {
                         put(detail, "audioFormat", captureAudio ? "wav-pcm-s16le-48000-mono" : null);
                         put(detail, "analysisWidth", highSpeedRecordingActive || analysisSize == null ? null : analysisSize.getWidth());
                         put(detail, "analysisHeight", highSpeedRecordingActive || analysisSize == null ? null : analysisSize.getHeight());
+                        put(detail, "losslessYuvRequested", losslessYuvRequested);
+                        put(detail, "losslessYuvActive", losslessYuvOutput != null);
+                        put(detail, "losslessYuvError", losslessYuvError.isEmpty() ? null : losslessYuvError);
                         put(detail, "trackingProfile", trackingProfileActive);
                         emit(detail);
                     } catch (Exception error) {
@@ -442,6 +510,7 @@ final class NativeCameraManager {
                     }
                     recording = false;
                     releaseRecorder();
+                    finishLosslessYuvCapture();
                     if (disableAnalysisReader()) startRecordingNow(requestId, captureId);
                     else {
                         emit(error(requestId, "Could not configure native video recording."));
@@ -453,11 +522,16 @@ final class NativeCameraManager {
                 camera.createConstrainedHighSpeedCaptureSession(outputs, recordingCallback, cameraHandler);
             } else camera.createCaptureSession(outputs, recordingCallback, cameraHandler);
         } catch (Exception error) {
+            boolean retryWithoutYuv = losslessYuvRequested;
+            finishLosslessYuvCapture();
             recording = false;
             highSpeedRecordingActive = false;
             releaseRecorder();
-            emit(error(requestId, error.getMessage()));
-            if (camera != null) createPreviewSession("");
+            if (retryWithoutYuv && disableAnalysisReader()) startRecordingNow(requestId, captureId);
+            else {
+                emit(error(requestId, error.getMessage()));
+                if (camera != null) createPreviewSession("");
+            }
         }
     }
 
@@ -502,6 +576,7 @@ final class NativeCameraManager {
         if (sweepAllFrameResults && pcmRecorder != null) pcmRecorder.requestStop();
         try { recorder.stop(); }
         catch (Exception error) {
+            JSONObject losslessYuv = finishLosslessYuvCapture();
             JSONObject pcmAudio = stopPcmAudio();
             if (recordingFile != null) recordingFile.delete();
             recording = false;
@@ -511,6 +586,7 @@ final class NativeCameraManager {
                 JSONObject detail = event("recording-stopped", requestId);
                 put(detail, "recordingError", error.getMessage());
                 put(detail, "pcmAudio", pcmAudio);
+                put(detail, "losslessYuv", losslessYuv);
                 emit(detail);
             } else emit(error(requestId, "Native recording could not be finalized: " + error.getMessage()));
             createPreviewSession("");
@@ -519,10 +595,12 @@ final class NativeCameraManager {
         boolean wasHighSpeed = highSpeedRecordingActive;
         recording = false;
         releaseRecorder();
+        JSONObject losslessYuv = finishLosslessYuvCapture();
         JSONObject pcmAudio = stopPcmAudio();
         JSONObject detail = event("recording-stopped", requestId);
         attachVideoFile(detail);
         put(detail, "pcmAudio", pcmAudio);
+        put(detail, "losslessYuv", losslessYuv);
         put(detail, "highSpeed", wasHighSpeed);
         put(detail, "cameraSequenceCompleted", sequenceCompleted);
         emit(detail);
@@ -838,6 +916,7 @@ final class NativeCameraManager {
         try {
             image = reader.acquireLatestImage();
             if (image == null || !recording) return;
+            if (losslessYuvOutput != null) writeLosslessYuvFrame(image);
             Image.Plane plane = image.getPlanes()[0];
             ByteBuffer buffer = plane.getBuffer();
             int width = image.getWidth();
@@ -883,6 +962,54 @@ final class NativeCameraManager {
         } finally {
             if (image != null) image.close();
         }
+    }
+
+    private void writeLosslessYuvFrame(Image image) {
+        try {
+            losslessYuvOutput.writeLong(image.getTimestamp());
+            losslessYuvOutput.writeInt(image.getPlanes().length);
+            for (Image.Plane plane : image.getPlanes()) {
+                ByteBuffer source = plane.getBuffer().duplicate();
+                byte[] bytes = new byte[source.remaining()];
+                source.get(bytes);
+                losslessYuvOutput.writeInt(plane.getRowStride());
+                losslessYuvOutput.writeInt(plane.getPixelStride());
+                losslessYuvOutput.writeInt(bytes.length);
+                losslessYuvOutput.write(bytes);
+            }
+            losslessYuvFrames += 1;
+        } catch (Exception error) {
+            losslessYuvError = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+            try { losslessYuvOutput.close(); } catch (Exception ignored) {}
+            losslessYuvOutput = null;
+        }
+    }
+
+    private JSONObject finishLosslessYuvCapture() {
+        JSONObject result = new JSONObject();
+        try {
+            if (losslessYuvOutput != null) {
+                losslessYuvOutput.close();
+                losslessYuvOutput = null;
+            }
+            if (losslessYuvFile != null && losslessYuvFrames > 0) {
+                mediaFiles.put(losslessYuvFile.getName(), losslessYuvFile);
+                put(result, "sourceName", losslessYuvFile.getName());
+                put(result, "frames", losslessYuvFrames);
+                put(result, "bytes", losslessYuvFile.length());
+                put(result, "format", "YUV_420_888-lossless-zlib");
+                put(result, "error", losslessYuvError.isEmpty() ? null : losslessYuvError);
+            } else if (losslessYuvRequested) {
+                put(result, "error", losslessYuvError.isEmpty() ? "No YUV frames were saved." : losslessYuvError);
+                if (losslessYuvFile != null) losslessYuvFile.delete();
+            }
+        } catch (Exception error) {
+            put(result, "error", error.getMessage());
+        }
+        losslessYuvFile = null;
+        losslessYuvFrames = 0;
+        losslessYuvRequested = false;
+        return result;
     }
 
     private static Integer histogramPercentile(int[] histogram, int samples, double fraction) {
@@ -1253,6 +1380,24 @@ final class NativeCameraManager {
         return deleted;
     }
 
+    String sha256StoredMedia(String name) {
+        File file = mediaFile(name);
+        if (file == null) return null;
+        try (InputStream input = new FileInputStream(file)) {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[1 << 16];
+            int count;
+            while ((count = input.read(buffer)) >= 0) {
+                if (count > 0) digest.update(buffer, 0, count);
+            }
+            StringBuilder hex = new StringBuilder(64);
+            for (byte value : digest.digest()) hex.append(String.format(java.util.Locale.ROOT, "%02x", value & 0xff));
+            return hex.toString();
+        } catch (Exception error) {
+            return null;
+        }
+    }
+
     void setViewport(double left, double top, double width, double height) {
         activity.runOnUiThread(() -> {
             int viewWidth = Math.max(1, webView.getWidth());
@@ -1314,6 +1459,17 @@ final class NativeCameraManager {
                 pendingProfileRequestId = "";
                 JSONObject detail = event("camera-profile-applied", requestId);
                 put(detail, "profile", activeProfileName());
+                put(detail, "appliedSettings", lastAppliedSettings);
+                emit(detail);
+            }
+            if (recordingRequest && !pendingMonitorExposureRequestId.isEmpty()
+                    && lastExposureTimeNs != null && lastIso != null
+                    && Math.abs(lastExposureTimeNs - sweepExposureTimeNs) <= Math.max(50_000L, sweepExposureTimeNs / 20)
+                    && Math.abs(lastIso - sweepIso) <= Math.max(5, sweepIso / 20)) {
+                String requestId = pendingMonitorExposureRequestId;
+                pendingMonitorExposureRequestId = "";
+                lastAppliedSettings = captureSettings(result);
+                JSONObject detail = event("monitor-exposure-applied", requestId);
                 put(detail, "appliedSettings", lastAppliedSettings);
                 emit(detail);
             }
@@ -1421,7 +1577,9 @@ final class NativeCameraManager {
             sweepProfileActive = configuration.optBoolean("enabled", true);
             sweepHighSpeed = sweepProfileActive && configuration.optBoolean("highSpeed", false);
             sweepManual = sweepProfileActive && configuration.optBoolean("manual", false);
+            sweepLockWhiteBalance = configuration.optBoolean("lockWhiteBalance", true);
             sweepAllFrameResults = sweepProfileActive && configuration.optBoolean("allFrameResults", false);
+            sweepLosslessYuv = sweepProfileActive && configuration.optBoolean("losslessYuv", false);
             sweepWidth = Math.max(176, configuration.optInt("width", 3840));
             sweepHeight = Math.max(144, configuration.optInt("height", 2160));
             sweepFrameRate = Math.max(1, configuration.optInt("fps", sweepHighSpeed ? 120 : 30));
@@ -1446,7 +1604,9 @@ final class NativeCameraManager {
         put(configuration, "enabled", sweepProfileActive);
         put(configuration, "highSpeed", sweepHighSpeed);
         put(configuration, "manual", sweepManual);
+        put(configuration, "lockWhiteBalance", sweepLockWhiteBalance);
         put(configuration, "allFrameResults", sweepAllFrameResults);
+        put(configuration, "losslessYuv", sweepLosslessYuv);
         put(configuration, "width", sweepWidth);
         put(configuration, "height", sweepHeight);
         put(configuration, "fps", sweepFrameRate);
@@ -1518,7 +1678,11 @@ final class NativeCameraManager {
             Boolean aeLockAvailable = characteristics.get(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE);
             Boolean awbLockAvailable = characteristics.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE);
             if (Boolean.TRUE.equals(aeLockAvailable)) builder.set(CaptureRequest.CONTROL_AE_LOCK, lockCalibration && !manualTracking && !manualSweep);
-            if (Boolean.TRUE.equals(awbLockAvailable)) builder.set(CaptureRequest.CONTROL_AWB_LOCK, lockCalibration || trackingProfileActive || sweepProfileActive);
+            if (Boolean.TRUE.equals(awbLockAvailable)) {
+                boolean requestWhiteBalanceLock = lockCalibration || trackingProfileActive ||
+                        (sweepProfileActive && sweepLockWhiteBalance);
+                builder.set(CaptureRequest.CONTROL_AWB_LOCK, requestWhiteBalanceLock);
+            }
             int[] antibandingModes = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES);
             if (contains(antibandingModes, CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO)) builder.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1564,6 +1728,10 @@ final class NativeCameraManager {
         builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new Range<>(fps, fps));
         try {
             CameraCharacteristics characteristics = cameraManager.getCameraCharacteristics(activeCameraId);
+            Boolean awbLockAvailable = characteristics.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE);
+            if (Boolean.TRUE.equals(awbLockAvailable) && sweepLockWhiteBalance) {
+                builder.set(CaptureRequest.CONTROL_AWB_LOCK, true);
+            }
             if (sweepManual && sweepExposureTimeNs != null && sweepIso != null) {
                 Range<Long> exposureRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
                 Range<Integer> isoRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
@@ -1611,9 +1779,17 @@ final class NativeCameraManager {
             put(settings, "sensorOrientationDeg", characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION));
             Rect activeArray = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
             put(settings, "activeArray", activeArray == null ? null : new JSONArray(Arrays.asList(activeArray.left, activeArray.top, activeArray.right, activeArray.bottom)));
+            Rect preCorrectionArray = characteristics.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE);
+            put(settings, "preCorrectionActiveArray", preCorrectionArray == null ? null : new JSONArray(Arrays.asList(preCorrectionArray.left, preCorrectionArray.top, preCorrectionArray.right, preCorrectionArray.bottom)));
+            Size pixelArray = characteristics.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE);
+            put(settings, "pixelArraySize", pixelArray == null ? null : sizeJson(pixelArray));
+            put(settings, "sensorTimestampSource", characteristics.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE));
         } catch (CameraAccessException error) {
             put(settings, "sensorOrientationDeg", null);
             put(settings, "activeArray", null);
+            put(settings, "preCorrectionActiveArray", null);
+            put(settings, "pixelArraySize", null);
+            put(settings, "sensorTimestampSource", null);
         }
         put(settings, "cameraId", activeCameraId);
         put(settings, "physicalCameraId", Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID) : null);
@@ -1634,6 +1810,13 @@ final class NativeCameraManager {
         put(settings, "awbMode", result.get(CaptureResult.CONTROL_AWB_MODE));
         put(settings, "aeLock", result.get(CaptureResult.CONTROL_AE_LOCK));
         put(settings, "awbLock", result.get(CaptureResult.CONTROL_AWB_LOCK));
+        put(settings, "awbLockRequested", sweepProfileActive && sweepLockWhiteBalance);
+        try {
+            CameraCharacteristics characteristics = cameraManager.getCameraCharacteristics(activeCameraId);
+            put(settings, "awbLockAvailable", characteristics.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE));
+        } catch (CameraAccessException error) {
+            put(settings, "awbLockAvailable", null);
+        }
         RggbChannelVector gains = result.get(CaptureResult.COLOR_CORRECTION_GAINS);
         put(settings, "colorCorrectionGains", gains == null ? null : new JSONArray(Arrays.asList(gains.getRed(), gains.getGreenEven(), gains.getGreenOdd(), gains.getBlue())));
         ColorSpaceTransform transform = result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM);
@@ -1714,6 +1897,7 @@ final class NativeCameraManager {
         stillCapturePairer.clear();
         pendingPreviewRequestId = "";
         pendingProfileRequestId = "";
+        pendingMonitorExposureRequestId = "";
         pendingStillRequestId = "";
         pendingStillCaptureId = "";
         pendingStillOptions = null;

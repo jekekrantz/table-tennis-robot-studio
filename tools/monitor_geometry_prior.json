@@ -1,0 +1,160 @@
+{
+  "schema": "monitor-geometry-prior/v1",
+  "displayName": "Acer X34A",
+  "partNumber": "UM.CX0EE.A01",
+  "resolutionPx": [3440, 1440],
+  "panelModel": "LG Display LM340UW2-SSA1",
+  "parameterization": {
+    "surfaceModel": "horizontal cylindrical arc, flat vertically",
+    "radiusAxis": "horizontal",
+    "priorInterpretation": "manufacturer nominal value with deliberately broad experimental uncertainty; not a unit-specific measurement"
+  },
+  "evidence": {
+    "manufacturer": {
+      "partNumber": "UM.CX0EE.A01",
+      "facts": ["34-inch X34-family display", "3440x1440 native resolution", "0.233 mm pixel pitch", "799.8x334.8 mm maximum screen size", "300 cd/m² typical brightness", "172°/178° viewing angles at CR≥10", "IPS panel"],
+      "source": "https://global-download.acer.com/GDFiles/Document/QuickStartGuide/QuickStartGuide_Acer_1.1_A_A.pdf?BC=ACER&LC=en&OS=ALL&SC=PA_6&Step3=X34&acerid=636723129332596755#page=6",
+      "confidence": "high for the published X34-family specifications; family documentation is not a unit-specific survey of this X34A"
+    },
+    "curvature": {
+      "radiusMm": 3800.0,
+      "source": "https://business.currys.co.uk/catalogue/computing/pc-monitors/acer-predator-x34a-wqhd-34-curved-led-gaming-monitor/N164019W",
+      "confidence": "moderate; exact X34A part number and radius are listed by retailer, not a unit-level survey"
+    },
+    "panelModule": {
+      "model": "LG Display LM340UW2-SSA1",
+      "pixelPitchMm": 0.2325,
+      "activeAreaMm": [799.8, 334.8],
+      "source": "https://www.panelook.com/LM340UW2-SSA1_LG%20Display_34_LCM_parameter_24431.html",
+      "confidence": "moderate; module listing is secondary and Acer parts list independently associates this module with the X34 family"
+    },
+    "unitEdid": {
+      "activeSizeMm": [798.0, 335.0],
+      "confidence": "directly read from this workstation's XRandR/EDID report; monitor-reported dimensions may be rounded"
+    },
+    "manufacturerFamilySpecifications": {
+      "sourceModel": "Acer X34 family (not an exact X34A unit survey)",
+      "pixelPitchMm": 0.233,
+      "activeAreaMm": [799.8, 334.8],
+      "viewingAngleDegreesAtContrastRatioAtLeast10": [172, 178],
+      "typicalBrightnessNits": 300,
+      "source": "https://global-download.acer.com/GDFiles/Document/QuickStartGuide/QuickStartGuide_Acer_1.1_A_A.pdf?BC=ACER&LC=en&OS=ALL&SC=PA_6&Step3=X34&acerid=636723129332596755#page=6",
+      "confidence": "manufacturer-published X34 family specification; corroborates scale but is not a unit-level measurement and does not specify the X34A optical response curve"
+    },
+    "publishedPhotometricSample": {
+      "sourceModel": "Acer Predator X34 review sample; closely related X34, not this X34A unit",
+      "whiteFieldMeasurementPoints": 36,
+      "centerLuminanceNits": 120,
+      "upperCornerMaximumDropPercent": 29,
+      "measurementMethod": "i1 Display Pro and BasICColor; pure-white screen; 36 locations",
+      "source": "https://tftcentral.co.uk/reviews/acer_predator_x34.htm",
+      "confidence": "direct measurement of one review sample; spatial uniformity is confounded with viewing angle and must not be used as an angle-response coefficient"
+    },
+    "publishedAngularBehavior": {
+      "observation": "reviewers report visible luminance falloff and slight horizontal contrast shift at wide angles; top-down viewing shows stronger tint and light reduction",
+      "source": "https://www.tomshardware.com/reviews/acer-predator-x34-34-inch-wqhd-curved-g-sync-monitor,4539-7.html",
+      "confidence": "qualitative measurements on an X34 review sample; no numeric angular luminance or RGB response table was published"
+    },
+    "publishedToneResponse": {
+      "sourceModel": "Acer Predator X34 review sample; related family model, not this X34A unit",
+      "source": "https://tftcentral.co.uk/reviews/acer_predator_x34.htm",
+      "observations": ["default 2.2 OSD gamma mode measured 2.3 average", "other OSD modes measured 1.9, 2.5, and 2.8 average", "calibrated profile measured 2.2 average"],
+      "confidence": "direct measurement of one review sample; unknown OSD, GPU LUT, and ICC state in the real capture dataset"
+    },
+    "publishedSpatialUniformity": {
+      "sourceModel": "Acer Predator X34 review sample; related family model, not this X34A unit",
+      "source": "https://tftcentral.co.uk/reviews/acer_predator_x34.htm",
+      "measurement": "36-point white-field luminance map with a 120 cd/m² center reference; the report describes a maximum 29% corner drop to 93 cd/m², says two thirds of sampled locations were within 10%, and reports a 124 cd/m² local maximum",
+      "confidence": "single unit sample; panel uniformity and view-angle effects are mixed, so this is not an angle-response curve or a unit-specific map"
+    }
+  },
+  "priors": {
+    "pixelPitchMm": {
+      "distribution": "normal",
+      "mean": 0.2325,
+      "standardDeviation": 0.001,
+      "source": "panel active area and 3440x1440 pixel resolution; one shared pitch controls both axes",
+      "uncertaintyRationale": "Broad experiment scale rather than manufacturer tolerance; it covers the observed disagreement between panel-listing dimensions and rounded unit EDID dimensions. Width and height errors are fully scale-correlated."
+    },
+    "horizontalRadiusMm": {
+      "distribution": "normal-truncated-positive",
+      "mean": 3800.0,
+      "standardDeviation": 150.0,
+      "minimum": 255.0,
+      "source": "Exact X34A retail listing for part UM.CX0EE.A01 lists a 3800 mm curved radius",
+      "uncertaintyRationale": "150 mm is a deliberately weak experimental prior scale, not a manufacturer tolerance"
+    },
+    "verticalRadiusMm": {
+      "distribution": "unconstrained-flat-model",
+      "mean": null,
+      "standardDeviation": null,
+      "source": "No evidence found for vertical curvature; current renderer treats the panel as flat vertically"
+    },
+    "effectiveOpticalLayerThicknessMm": {
+      "distribution": "unavailable-from-public-specifications",
+      "mean": null,
+      "standardDeviation": null,
+      "exploratoryCandidateGridMm": [0.0, 0.5, 1.0, 2.0, 3.0, 4.0],
+      "assumedRefractiveIndex": 1.5,
+      "source": "No source found for the X34A unit's front optical stack thickness or refractive index",
+      "interpretation": "Sensitivity grid only; do not treat as a measured range or probabilistic prior"
+    }
+  },
+  "experimentalPhotometricPriors": {
+    "displayTransferExponent": {
+      "distribution": "normal-truncated",
+      "mean": 2.2,
+      "standardDeviation": 0.25,
+      "minimum": 1.5,
+      "maximum": 3.0,
+      "source": "Related X34 review: default 2.2 OSD mode measured 2.3 average; alternative OSD modes span 1.9 to 2.8",
+      "interpretation": "Weak prior for the monitor-side code-to-light curve only. Do not assign this prior to the phone/camera response or to the combined display-camera gamma. The real dataset does not identify those components separately."
+    },
+    "monitorFixedFieldLogGain": {
+      "distribution": "normal-with-broad-outlier-allowance",
+      "mean": 0.0,
+      "typicalStandardDeviation": 0.10,
+      "broadNegativeDeviationAllowance": -0.30,
+      "source": "Related X34 review measured 36 white-field locations; two thirds were within 10%, with larger corner falloff on that sample",
+      "interpretation": "Exploratory prior for smooth monitor-coordinate shading, not viewing-angle response. A centered 10% scale is a conservative rounded summary of one related panel; permit larger local deficits and learn the actual field from overlapping multi-view captures."
+    },
+    "localAngleGainAndBlackShift": {
+      "distribution": "identity-anchored-weak-or-uninformative",
+      "meanGainAtNormalIncidence": 1.0,
+      "meanBlackShiftAtNormalIncidenceCodes": 0.0,
+      "numericOffAxisCoefficients": null,
+      "source": "Published X34 reviews provide viewing-angle limits and qualitative falloff but no numeric local-angle response curves",
+      "interpretation": "Do not turn contrast-ratio viewing-angle specifications or white-field uniformity into angular coefficients. Estimate this term only from multi-pose measurements with screen-to-sensor overlap."
+    }
+  },
+  "observations": {
+    "xrandrEdidActiveSizeMm": [798, 335],
+    "derivedPanelDisplayAreaMm": [799.8, 334.8],
+    "currentCalibrationGeometryMm": [798.0, 335.0],
+    "currentCalibrationRadiusMm": 3800.0
+  },
+  "implementationStatus": {
+    "horizontalRadius": "optional joint parameter with Gaussian prior in native Ceres direct fitting",
+    "pixelPitchAndScreenSize": "evidence-backed prior only; fixed in the current direct optimizer",
+    "verticalCurvature": "not modeled",
+    "realDataExperiment": "artifacts/monitor-calibration/real-marker-direct-33ms-20261204/geometry-prior-ceres-20261204/experiment.md"
+  },
+  "sourceUrls": [
+    "https://community.acer.com/api/v2/media/download-by-url?url=https%3A%2F%2Fus.v-cdn.net%2F6029997%2Fuploads%2FDSIFNBHWB0FG%2Fpredator-x34-monitor-acer-parts-26-part-numbers-list.pdf#page=1",
+    "https://business.currys.co.uk/catalogue/computing/pc-monitors/acer-predator-x34a-wqhd-34-curved-led-gaming-monitor/N164019W",
+    "https://www.acer.com/ro-ro/predator/monitors/x34/pdp/UM.CX0EE.A01",
+    "https://www.acer.com/us-en/support/product-support/X34/",
+    "https://www.panelook.com/LM340UW2-SSA1_LG%20Display_34_LCM_parameter_24431.html",
+    "https://global-download.acer.com/GDFiles/Document/QuickStartGuide/QuickStartGuide_Acer_1.1_A_A.pdf?BC=ACER&LC=en&OS=ALL&SC=PA_6&Step3=X34&acerid=636723129332596755#page=6",
+    "https://tftcentral.co.uk/reviews/acer_predator_x34.htm",
+    "https://www.tomshardware.com/reviews/acer-predator-x34-34-inch-wqhd-curved-g-sync-monitor,4539-7.html"
+  ],
+  "limitations": [
+    "The X34A uses a nominal manufactured panel curvature; unit-level surface measurements remain authoritative.",
+    "The pixel-pitch prior is shared across axes and derived from panel dimensions; do not treat it as two independent width and height measurements.",
+    "The available parts list and model listings do not establish optical-layer thickness or refractive index.",
+    "Published X34 sample angular and luminance-uniformity measurements are not measurements of this X34A unit; the uniformity map is not an angle-response curve.",
+    "Published gamma and white-field values are from a related X34 review unit; the monitor OSD, GPU LUT, and ICC state during the real captures are not recorded. Keep the display-transfer prior separate from camera response and do not treat it as a fitted value.",
+    "The published X34 white-field uniformity is a one-unit spatial map, not a population distribution and not a local-angle response; use its scale only as a weak experiment prior for monitor-fixed shading."
+  ]
+}

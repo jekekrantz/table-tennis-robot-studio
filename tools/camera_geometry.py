@@ -58,6 +58,37 @@ def metadata_model(camera, profile):
                           'outputCrop':'centered output aspect crop within applied SCALER_CROP_REGION'}}
 
 
+def compare_mode_intrinsics(camera, profile, fitted_matrix, mode):
+    """Compare fitted mode K to Camera2's centered-crop K and infer an equivalent crop.
+
+    The crop inferred from K is only a scale/offset interpretation. It is not a
+    Camera2 measurement of sensor readout, binning, or ISP stabilization.
+    """
+    adapter_profile=dict(profile)
+    output_size=profile.get('recordingSize') or profile.get('previewSize') or {}
+    adapter_profile.setdefault('width',output_size.get('width'))
+    adapter_profile.setdefault('height',output_size.get('height'))
+    adapter_profile.setdefault('jpegOrientationDeg',0)
+    adapter_profile.setdefault('configurationHash',profile.get('configurationSignature','diagnostic'))
+    adapter_profile.setdefault('focusDistanceDiopters',profile.get('focusDistanceDiopters'))
+    expected=np.asarray(metadata_model(camera,adapter_profile)['K'],dtype=float)
+    fitted=np.asarray(fitted_matrix,dtype=float)
+    intrinsics=np.asarray(camera.get('intrinsicCalibration'),dtype=float)
+    fx,fy,cx,cy=intrinsics[:4]
+    sx,sy=fitted[0,0]/fx,fitted[1,1]/fy
+    width,height=float(adapter_profile['width']),float(adapter_profile['height'])
+    implied={'left':float(cx-(fitted[0,2]+.5)/sx),
+             'top':float(cy-(fitted[1,2]+.5)/sy),
+             'width':float(width/sx),'height':float(height/sy)}
+    return {'status':'comparison under centered-aspect-crop hypothesis; sensor readout mapping is not independently verified',
+            'camera2CenteredCropMatrix':expected.tolist(),'fitMatrix':fitted.tolist(),
+            'focalLengthPercentDifferenceFxFy':[float((fitted[i,i]/expected[i,i]-1)*100) for i in (0,1)],
+            'principalPointOffsetPx':[float(fitted[i,2]-expected[i,2]) for i in (0,1)],
+            'impliedEquivalentSensorWindowPx':implied,
+            'impliedWindowMeaning':'equivalent output scale and offset from Camera2 intrinsic coordinates; not measured sensor crop',
+            'mode':mode}
+
+
 def project(points_camera, model):
     points = np.asarray(points_camera,float).reshape(-1,3)
     valid = np.isfinite(points).all(axis=1) & (points[:,2] > 0)
